@@ -2451,10 +2451,11 @@ func (b *LocalBackend) ViewsSave(ctx context.Context, view ViewInfo) error {
 	if err := os.WriteFile(path, data, 0644); err != nil {
 		return fmt.Errorf("write view: %w", err)
 	}
+	b.stack.Pipeline.CommitOnly(ctx, ".kiwi/views/"+view.Name+".json", "mcp-agent", "view: save "+view.Name)
 	return nil
 }
 
-func (b *LocalBackend) ViewsDelete(_ context.Context, name string) error {
+func (b *LocalBackend) ViewsDelete(ctx context.Context, name string) error {
 	if err := b.init(); err != nil {
 		return err
 	}
@@ -2464,6 +2465,7 @@ func (b *LocalBackend) ViewsDelete(_ context.Context, name string) error {
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("delete view: %w", err)
 	}
+	b.stack.Pipeline.CommitOnly(ctx, ".kiwi/views/"+name+".json", "mcp-agent", "view: delete "+name)
 	return nil
 }
 
@@ -2655,11 +2657,15 @@ func (b *LocalBackend) WorkflowGet(_ context.Context, name string) (*WorkflowDef
 	return &def, nil
 }
 
-func (b *LocalBackend) WorkflowSave(_ context.Context, w WorkflowDef) error {
+func (b *LocalBackend) WorkflowSave(ctx context.Context, w WorkflowDef) error {
 	if err := b.init(); err != nil {
 		return err
 	}
-	return workflow.Save(b.root, mcpToWorkflow(w))
+	if err := workflow.Save(b.root, mcpToWorkflow(w)); err != nil {
+		return err
+	}
+	b.stack.Pipeline.CommitOnly(ctx, ".kiwi/workflows/"+w.Name+".json", "mcp-agent", "workflow: save "+w.Name)
+	return nil
 }
 
 func (b *LocalBackend) WorkflowAdvance(ctx context.Context, path, targetState, actor string) (*WorkflowAdvanceResult, error) {

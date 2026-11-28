@@ -189,8 +189,8 @@ func (s *Syncer) push(branch string) error {
 	}
 	if verr := s.verifyPush(branch); verr != nil {
 		log.Printf("backup %s: push to %s verification failed: %v", s.remote, branch, verr)
-		s.recordStatus(true, nil)
-		return nil
+		s.recordStatus(false, verr)
+		return verr
 	}
 	log.Printf("backup %s: pushed + verified %s", s.remote, branch)
 	s.recordStatus(true, nil)
@@ -211,11 +211,6 @@ func (s *Syncer) rebaseRemoteBranch(branch string) error {
 	if err := s.cmd("git", "fetch", remoteName, branch); err != nil {
 		return fmt.Errorf("fetch %s/%s: %w", remoteName, branch, err)
 	}
-	if clean, err := s.isWorktreeClean(); err != nil {
-		return err
-	} else if !clean {
-		return fmt.Errorf("worktree has uncommitted changes; refusing automatic rebase")
-	}
 	upstream := fmt.Sprintf("%s/%s", remoteName, branch)
 	local, err := s.output("git", "rev-parse", "HEAD")
 	if err != nil {
@@ -227,6 +222,16 @@ func (s *Syncer) rebaseRemoteBranch(branch string) error {
 	}
 	if strings.TrimSpace(local) == strings.TrimSpace(remote) {
 		return nil
+	}
+	// Remote already contained in HEAD: a plain push fast-forwards, so an
+	// uncommitted edit in the worktree must not block the backup.
+	if err := s.cmd("git", "merge-base", "--is-ancestor", upstream, "HEAD"); err == nil {
+		return nil
+	}
+	if clean, err := s.isWorktreeClean(); err != nil {
+		return err
+	} else if !clean {
+		return fmt.Errorf("worktree has uncommitted changes; refusing automatic rebase")
 	}
 	// Safety ref so the pre-rebase state can be recovered after power loss.
 	_ = s.cmd("git", "update-ref", "refs/kiwifs/backup-pre-rebase", "HEAD")

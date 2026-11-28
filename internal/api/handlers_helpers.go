@@ -38,6 +38,16 @@ func sanitizeActor(raw string) string {
 	return "anonymous"
 }
 
+// commitMetadata commits a .kiwi config file that the handler wrote or removed
+// directly, so it reaches git history and the backup remote.
+func (h *Handlers) commitMetadata(c echo.Context, rel, message string) {
+	actor := sanitizeActor(c.Request().Header.Get("X-Actor"))
+	if actor == "anonymous" {
+		actor = pipeline.DefaultActor
+	}
+	h.pipe.CommitOnly(c.Request().Context(), rel, actor, message)
+}
+
 func readFileOr404(ctx context.Context, store storage.Storage, path string) ([]byte, error) {
 	content, err := store.Read(ctx, path)
 	if err != nil {

@@ -91,6 +91,7 @@ func (h *Handlers) SaveView(c echo.Context) error {
 	if err := views.Save(h.root, view); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	h.commitMetadata(c, ".kiwi/views/"+name+".json", "view: save "+name)
 
 	return c.JSON(http.StatusOK, map[string]any{"status": "saved", "view": view})
 }
@@ -115,6 +116,7 @@ func (h *Handlers) DeleteView(c echo.Context) error {
 	if err := views.Delete(h.root, name); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	h.commitMetadata(c, ".kiwi/views/"+name+".json", "view: delete "+name)
 
 	return c.JSON(http.StatusOK, map[string]any{"status": "deleted"})
 }

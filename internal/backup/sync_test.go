@@ -264,3 +264,72 @@ func runGitOutput(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+// A dirty worktree only matters when a rebase would touch it. When the remote
+// has nothing new, the push is a fast-forward and must go through.
+func TestPushFastForwardsWithDirtyWorktree(t *testing.T) {
+	root := t.TempDir()
+	remote := filepath.Join(root, "remote.git")
+	work := filepath.Join(root, "work")
+
+	runGit(t, root, "init", "--bare", remote)
+	cloneAndConfigure(t, remote, work)
+	writeFile(t, work, "initial.md", "initial\n")
+	runGit(t, work, "add", ".")
+	runGit(t, work, "commit", "-m", "initial")
+	runGit(t, work, "push", "origin", "HEAD:main")
+
+	writeFile(t, work, "new.md", "new\n")
+	runGit(t, work, "add", "new.md")
+	runGit(t, work, "commit", "-m", "kiwifs change")
+	writeFile(t, work, "initial.md", "edited but not committed\n")
+
+	syncer, err := New(work, remote, "main", "", true)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := syncer.Push("main"); err != nil {
+		t.Fatalf("Push: %v", err)
+	}
+	if st := syncer.Status(); !st.Success {
+		t.Fatalf("status = %+v, want success", st)
+	}
+	remoteHead := strings.TrimSpace(runGitOutput(t, work, "ls-remote", "backup", "refs/heads/main"))
+	localHead := strings.TrimSpace(runGitOutput(t, work, "rev-parse", "HEAD"))
+	if !strings.HasPrefix(remoteHead, localHead) {
+		t.Fatalf("remote HEAD mismatch: remote=%q local=%q", remoteHead, localHead)
+	}
+}
+
+func TestPushReportsFailedVerification(t *testing.T) {
+	root := t.TempDir()
+	remote := filepath.Join(root, "remote.git")
+	work := filepath.Join(root, "work")
+
+	runGit(t, root, "init", "--bare", remote)
+	cloneAndConfigure(t, remote, work)
+	writeFile(t, work, "initial.md", "initial\n")
+	runGit(t, work, "add", ".")
+	runGit(t, work, "commit", "-m", "initial")
+	runGit(t, work, "push", "origin", "HEAD:main")
+
+	hook := "#!/bin/sh\nwhile read old new ref; do git update-ref \"$ref\" \"$old\"; done\n"
+	if err := os.WriteFile(filepath.Join(remote, "hooks", "post-receive"), []byte(hook), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	writeFile(t, work, "new.md", "new\n")
+	runGit(t, work, "add", "new.md")
+	runGit(t, work, "commit", "-m", "kiwifs change")
+
+	syncer, err := New(work, remote, "main", "", false)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if err := syncer.Push("main"); err == nil {
+		t.Fatal("Push succeeded although the remote head does not match")
+	}
+	if st := syncer.Status(); st.Success || st.Error == "" {
+		t.Fatalf("status = %+v, want failure with error", st)
+	}
+}
