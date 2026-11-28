@@ -110,7 +110,7 @@ jobs:
               `- [Bug report](https://github.com/${context.repo.owner}/${context.repo.repo}/issues/new?template=bug_report.yml)`,
               `- [Feature request](https://github.com/${context.repo.owner}/${context.repo.repo}/issues/new?template=feature_request.yml)`,
               '',
-              'If you have a question instead, please use [Discussions](https://github.com/${context.repo.owner}/${context.repo.repo}/discussions).',
+              `If you have a question instead, please use [Discussions](https://github.com/${context.repo.owner}/${context.repo.repo}/discussions).`,
               '',
               '*This is an automated action. If you believe this was a mistake, please re-open with a template or contact the maintainers.*',
             ].join('\n');

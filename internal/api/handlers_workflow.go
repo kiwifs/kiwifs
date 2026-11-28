@@ -193,6 +193,7 @@ func (h *Handlers) SaveWorkflow(c echo.Context) error {
 	if err := workflow.Save(h.root, w); err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	h.commitMetadata(c, ".kiwi/workflows/"+name+".json", "workflow: save "+name)
 
 	return c.JSON(http.StatusOK, map[string]any{"status": "saved", "workflow": w})
 }
@@ -217,6 +218,7 @@ func (h *Handlers) DeleteWorkflow(c echo.Context) error {
 	if err := workflow.Delete(h.root, name); err != nil {
 		return echo.NewHTTPError(http.StatusNotFound, err.Error())
 	}
+	h.commitMetadata(c, ".kiwi/workflows/"+name+".json", "workflow: delete "+name)
 
 	return c.JSON(http.StatusOK, map[string]any{"status": "deleted", "name": name})
 }

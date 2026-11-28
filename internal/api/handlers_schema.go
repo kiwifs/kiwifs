@@ -115,6 +115,7 @@ func (h *Handlers) PutSchema(c echo.Context) error {
 	if err := os.WriteFile(path, raw, 0644); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
+	h.commitMetadata(c, ".kiwi/schemas/"+typeName+".json", "schema: update "+typeName)
 
 	if h.schemaReload != nil {
 		h.schemaReload()
