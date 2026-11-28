@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.98](https://github.com/kiwifs/kiwifs/compare/v0.19.97...v0.19.98) (2026-11-28)
+
+
+### Bug Fixes
+
+* commit workflow, view and schema saves so backups include them ([#611](https://github.com/kiwifs/kiwifs/issues/611)) ([aed0ac1](https://github.com/kiwifs/kiwifs/commit/aed0ac1db03d986ef1033b3f9b6f76fa454b530c))
+
 ## [0.19.97](https://github.com/kiwifs/kiwifs/compare/v0.19.96...v0.19.97) (2026-11-26)
 
 
