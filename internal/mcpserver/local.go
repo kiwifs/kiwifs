@@ -39,6 +39,7 @@ import (
 	"github.com/kiwifs/kiwifs/internal/trash"
 	"github.com/kiwifs/kiwifs/internal/vectorstore"
 	"github.com/kiwifs/kiwifs/internal/versioning"
+	"github.com/kiwifs/kiwifs/internal/views"
 	"github.com/kiwifs/kiwifs/internal/workflow"
 )
 
@@ -2417,6 +2418,9 @@ func (b *LocalBackend) ViewsGet(ctx context.Context, name string) (*ViewInfo, er
 	if err := b.init(); err != nil {
 		return nil, err
 	}
+	if err := views.ValidateName(name); err != nil {
+		return nil, err
+	}
 
 	path := filepath.Join(b.root, ".kiwi", "views", name+".json")
 	data, err := os.ReadFile(path)
@@ -2434,6 +2438,9 @@ func (b *LocalBackend) ViewsGet(ctx context.Context, name string) (*ViewInfo, er
 
 func (b *LocalBackend) ViewsSave(ctx context.Context, view ViewInfo) error {
 	if err := b.init(); err != nil {
+		return err
+	}
+	if err := views.ValidateName(view.Name); err != nil {
 		return err
 	}
 
@@ -2457,6 +2464,9 @@ func (b *LocalBackend) ViewsSave(ctx context.Context, view ViewInfo) error {
 
 func (b *LocalBackend) ViewsDelete(ctx context.Context, name string) error {
 	if err := b.init(); err != nil {
+		return err
+	}
+	if err := views.ValidateName(name); err != nil {
 		return err
 	}
 

@@ -11,9 +11,9 @@ import (
 
 var validName = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9 _-]*$`)
 
-// validateName ensures the view name is safe and cannot escape the views
+// ValidateName ensures the view name is safe and cannot escape the views
 // directory via path traversal.
-func validateName(name string) error {
+func ValidateName(name string) error {
 	if name == "" {
 		return fmt.Errorf("view name cannot be empty")
 	}
@@ -83,7 +83,7 @@ func List(kiwiDir string) ([]View, error) {
 
 // Get reads a single view definition
 func Get(kiwiDir, name string) (View, error) {
-	if err := validateName(name); err != nil {
+	if err := ValidateName(name); err != nil {
 		return View{}, err
 	}
 	path := filepath.Join(kiwiDir, ".kiwi", "views", name+".json")
@@ -102,6 +102,9 @@ func Get(kiwiDir, name string) (View, error) {
 
 // Save writes a view definition to .kiwi/views/<name>.json
 func Save(kiwiDir string, v View) error {
+	if err := ValidateName(v.Name); err != nil {
+		return err
+	}
 	viewsDir := filepath.Join(kiwiDir, ".kiwi", "views")
 	if err := os.MkdirAll(viewsDir, 0755); err != nil {
 		return fmt.Errorf("create views dir: %w", err)
@@ -121,7 +124,7 @@ func Save(kiwiDir string, v View) error {
 
 // Delete removes a view definition
 func Delete(kiwiDir, name string) error {
-	if err := validateName(name); err != nil {
+	if err := ValidateName(name); err != nil {
 		return err
 	}
 	path := filepath.Join(kiwiDir, ".kiwi", "views", name+".json")
