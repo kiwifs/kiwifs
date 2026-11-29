@@ -543,3 +543,141 @@ func (h *Handlers) PutTheme(c echo.Context) error {
 	}
 	return c.JSON(http.StatusOK, theme)
 }
+
+type themePresetResponse struct {
+	ID          string            `json:"id"`
+	Name        string            `json:"name"`
+	Description string            `json:"description,omitempty"`
+	Light       map[string]string `json:"light,omitempty"`
+	Dark        map[string]string `json:"dark,omitempty"`
+	Source      string            `json:"source"`
+}
+
+type themePresetError struct {
+	File  string `json:"file"`
+	Error string `json:"error"`
+}
+
+type themePresetsResponse struct {
+	Presets        []themePresetResponse `json:"presets"`
+	AllowedPresets *[]string             `json:"allowedPresets"`
+	Errors         []themePresetError    `json:"errors"`
+}
+
+type rawThemePreset struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Light       map[string]string `json:"light"`
+	Dark        map[string]string `json:"dark"`
+}
+
+func isThemePresetAllowed(id, name string, allowed []string) bool {
+	idLower := strings.ToLower(strings.TrimSpace(id))
+	nameLower := strings.ToLower(strings.TrimSpace(name))
+	for _, entry := range allowed {
+		a := strings.ToLower(strings.TrimSpace(entry))
+		if a == "" {
+			continue
+		}
+		if a == idLower || a == nameLower {
+			return true
+		}
+	}
+	return false
+}
+
+// GetThemePresets godoc
+//
+//	@Summary		List workspace theme presets
+//	@Description	Reads theme preset JSON files from the configured [ui.theme] presets_dir (default .kiwi/themes/) and returns valid presets, optional allowed_presets filter, and any validation errors.
+//	@Tags			theme
+//	@Security		BearerAuth
+//	@Success		200		{object}	themePresetsResponse
+//	@Failure		500		{object}	map[string]string
+//	@Router			/api/kiwi/theme/presets [get]
+func (h *Handlers) GetThemePresets(c echo.Context) error {
+	var allowedPresets *[]string
+	if h.ui.Theme.AllowedPresets != nil {
+		cp := append([]string(nil), h.ui.Theme.AllowedPresets...)
+		allowedPresets = &cp
+	}
+
+	resp := themePresetsResponse{
+		Presets:        []themePresetResponse{},
+		AllowedPresets: allowedPresets,
+		Errors:         []themePresetError{},
+	}
+
+	dir := filepath.Join(h.root, h.ui.Theme.ResolvedPresetsDir())
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return c.JSON(http.StatusOK, resp)
+		}
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+
+	const maxPresetSize = 64 << 10
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		fileName := entry.Name()
+		if !strings.EqualFold(filepath.Ext(fileName), ".json") {
+			continue
+		}
+		fullPath := filepath.Join(dir, fileName)
+		data, err := os.ReadFile(fullPath)
+		if err != nil {
+			resp.Errors = append(resp.Errors, themePresetError{
+				File:  fileName,
+				Error: err.Error(),
+			})
+			continue
+		}
+		if len(data) > maxPresetSize {
+			resp.Errors = append(resp.Errors, themePresetError{
+				File:  fileName,
+				Error: "preset JSON exceeds 64 KB",
+			})
+			continue
+		}
+
+		var raw rawThemePreset
+		if err := json.Unmarshal(data, &raw); err != nil {
+			resp.Errors = append(resp.Errors, themePresetError{
+				File:  fileName,
+				Error: fmt.Sprintf("invalid JSON: %v", err),
+			})
+			continue
+		}
+		if len(raw.Light) == 0 && len(raw.Dark) == 0 {
+			resp.Errors = append(resp.Errors, themePresetError{
+				File:  fileName,
+				Error: "preset must define at least one token in light or dark",
+			})
+			continue
+		}
+
+		id := strings.TrimSuffix(fileName, filepath.Ext(fileName))
+		name := strings.TrimSpace(raw.Name)
+		if name == "" {
+			name = id
+		}
+
+		if allowedPresets != nil && !isThemePresetAllowed(id, name, *allowedPresets) {
+			continue
+		}
+
+		resp.Presets = append(resp.Presets, themePresetResponse{
+			ID:          id,
+			Name:        name,
+			Description: strings.TrimSpace(raw.Description),
+			Light:       raw.Light,
+			Dark:        raw.Dark,
+			Source:      "workspace",
+		})
+	}
+
+	return c.JSON(http.StatusOK, resp)
+}
