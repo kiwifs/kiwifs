@@ -1883,7 +1883,7 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 
 	sinceArg := "--since=" + parsePeriod(period)
 
-	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "--format=%H|%an|%at", sinceArg)
+	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H|%an|%at", sinceArg)
 	cmd.Dir = b.root
 	out, err := cmd.Output()
 	if err != nil {
@@ -1899,7 +1899,7 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 	var currentAuthor string
 	var currentTime time.Time
 
-	for _, line := range strings.Split(string(out), "\n") {
+	for _, line := range versioning.NumstatLines(out) {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -1913,13 +1913,13 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 			}
 			continue
 		}
-		parts := strings.Split(line, "\t")
+		parts := strings.SplitN(line, "\t", 3)
 		if len(parts) != 3 {
 			continue
 		}
 		adds, _ := strconv.Atoi(parts[0])
 		dels, _ := strconv.Atoi(parts[1])
-		path := versioning.UnquotePath(parts[2])
+		path := parts[2]
 		if !strings.HasSuffix(path, ".md") {
 			continue
 		}
