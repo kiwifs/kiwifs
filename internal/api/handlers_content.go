@@ -626,12 +626,20 @@ func (h *Handlers) GetThemePresets(c echo.Context) error {
 		if !strings.EqualFold(filepath.Ext(fileName), ".json") {
 			continue
 		}
-		fullPath := filepath.Join(dir, fileName)
-		data, err := os.ReadFile(fullPath)
-		if err != nil {
+		if info, err := entry.Info(); err == nil && info.Size() > maxPresetSize {
 			resp.Errors = append(resp.Errors, themePresetError{
 				File:  fileName,
-				Error: err.Error(),
+				Error: "preset JSON exceeds 64 KB",
+			})
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, fileName))
+		if err != nil {
+			// err includes the absolute server path, which readers shouldn't see.
+			log.Printf("theme presets: read %s: %v", fileName, err)
+			resp.Errors = append(resp.Errors, themePresetError{
+				File:  fileName,
+				Error: "cannot read file",
 			})
 			continue
 		}

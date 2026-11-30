@@ -197,3 +197,45 @@ func TestGetThemePresets_RejectsPathTraversal(t *testing.T) {
 		t.Fatalf("response leaked outside workspace preset: %s", rec.Body.String())
 	}
 }
+
+func TestGetThemePresets_ErrorsOmitServerPaths(t *testing.T) {
+	s, dir := buildTestServerWithRoot(t)
+	themesDir := filepath.Join(dir, ".kiwi", "themes")
+	if err := os.MkdirAll(themesDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	big := `{"light":{"primary":"` + strings.Repeat("a", 70<<10) + `"}}`
+	if err := os.WriteFile(filepath.Join(themesDir, "big.json"), []byte(big), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	locked := filepath.Join(themesDir, "locked.json")
+	if err := os.WriteFile(locked, []byte(`{"light":{"primary":"red"}}`), 0o000); err != nil {
+		t.Fatal(err)
+	}
+	unreadable := os.Geteuid() != 0
+
+	rec := httptest.NewRecorder()
+	s.echo.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/kiwi/theme/presets", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), dir) {
+		t.Fatalf("response exposes the server path: %s", rec.Body.String())
+	}
+	var resp struct {
+		Errors []themePresetError `json:"errors"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	errs := map[string]string{}
+	for _, e := range resp.Errors {
+		errs[e.File] = e.Error
+	}
+	if !strings.Contains(errs["big.json"], "64 KB") {
+		t.Errorf("big.json error = %q, want size error", errs["big.json"])
+	}
+	if unreadable && errs["locked.json"] != "cannot read file" {
+		t.Errorf("locked.json error = %q, want %q", errs["locked.json"], "cannot read file")
+	}
+}
