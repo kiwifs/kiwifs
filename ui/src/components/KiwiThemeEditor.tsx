@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, Upload, X } from "lucide-react";
 import { HexColorPicker } from "react-colorful";
 import { Button } from "./ui/button";
@@ -8,6 +8,15 @@ import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
 import { applyKiwiTheme, type KiwiThemeOverrides, type KiwiTokens } from "../lib/kiwiTheme";
 import { getCustomTheme, setCustomTheme } from "../hooks/useTheme";
 import { api } from "../lib/api";
+import {
+  presets as builtinPresets,
+  mergePresets,
+  presetId,
+  presetToOverrides,
+  validateThemePresetJSON,
+  type ThemePreset,
+  type ThemePresetError,
+} from "../themes";
 
 interface TokenGroup {
   label: string;
@@ -275,7 +284,46 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"));
   const [lightTokens, setLightTokens] = useState<KiwiTokens>({});
   const [darkTokens, setDarkTokens] = useState<KiwiTokens>({});
+  const [workspacePresets, setWorkspacePresets] = useState<ThemePreset[]>([]);
+  const [allowedPresets, setAllowedPresets] = useState<string[] | null>(null);
+  const [presetErrors, setPresetErrors] = useState<ThemePresetError[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const availablePresets = useMemo(
+    () => mergePresets(builtinPresets, workspacePresets, allowedPresets),
+    [workspacePresets, allowedPresets],
+  );
+
+  useEffect(() => {
+    let active = true;
+    api
+      .getThemePresets()
+      .then((res) => {
+        if (!active) return;
+        const ws: ThemePreset[] = (res.presets ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: p.description ?? "",
+          light: p.light,
+          dark: p.dark,
+          source: "workspace",
+        }));
+        setWorkspacePresets(ws);
+        setAllowedPresets(res.allowedPresets ?? null);
+        setPresetErrors(res.errors ?? []);
+      })
+      .catch(() => {
+        if (!active) return;
+        setWorkspacePresets([]);
+        setAllowedPresets(null);
+        setPresetErrors([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -357,21 +405,36 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
     URL.revokeObjectURL(url);
   }, [lightTokens, darkTokens]);
 
+  const handleSelectPreset = useCallback((p: ThemePreset) => {
+    setImportError(null);
+    setSelectedPresetId(presetId(p));
+    const overrides = presetToOverrides(p);
+    if (overrides.light) setLightTokens(overrides.light);
+    if (overrides.dark) setDarkTokens(overrides.dark);
+    applyKiwiTheme(overrides);
+  }, []);
+
   const handleImport = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const file = e.target.files?.[0];
       if (!file) return;
       const reader = new FileReader();
       reader.onload = () => {
-        try {
-          const data = JSON.parse(reader.result as string) as KiwiThemeOverrides;
-          if (data.light) setLightTokens(data.light);
-          if (data.dark) setDarkTokens(data.dark);
-          applyKiwiTheme(data);
-          setCustomTheme(data);
-        } catch {
-          /* ignore invalid */
+        const result = validateThemePresetJSON(String(reader.result ?? ""));
+        if (!result.ok) {
+          setImportError(result.error);
+          return;
         }
+        setImportError(null);
+        setSelectedPresetId(null);
+        const data: KiwiThemeOverrides = {
+          light: result.data.light,
+          dark: result.data.dark,
+        };
+        if (data.light) setLightTokens(data.light);
+        if (data.dark) setDarkTokens(data.dark);
+        applyKiwiTheme(data);
+        setCustomTheme(data);
       };
       reader.readAsText(file);
       e.target.value = "";
@@ -400,6 +463,74 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
       )}
 
       <div className={`flex-1 overflow-auto ${embedded ? "p-0 pt-2" : "p-4 sm:p-6"} space-y-6 kiwi-scroll`}>
+        <div>
+          <h3 className="text-sm font-medium text-muted-foreground mb-3">
+            Presets
+          </h3>
+          {(presetErrors.length > 0 || importError) && (
+            <div
+              role="alert"
+              className="mb-3 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive space-y-1"
+            >
+              {importError && <div>Import error: {importError}</div>}
+              {presetErrors.map((err) => (
+                <div key={err.file}>
+                  Invalid preset <span className="font-mono">{err.file}</span>: {err.error}
+                </div>
+              ))}
+            </div>
+          )}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2" data-testid="theme-preset-list">
+            {availablePresets.map((p) => {
+              const id = presetId(p);
+              const modeTokens = (isDark ? p.dark : p.light) ?? p.light ?? p.dark ?? {};
+              const primaryHex = modeTokens.primary ? cssColorToHex(modeTokens.primary) : "#888888";
+              const bgHex = modeTokens.background ? cssColorToHex(modeTokens.background) : "#ffffff";
+              const isSelected = selectedPresetId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => handleSelectPreset(p)}
+                  data-preset-id={id}
+                  className={`flex items-center gap-2.5 text-left rounded-md border px-2.5 py-2 transition-colors cursor-pointer ${
+                    isSelected
+                      ? "border-primary bg-accent"
+                      : "border-border hover:bg-accent/60"
+                  }`}
+                >
+                  <span
+                    className="h-6 w-6 rounded-full border border-border shrink-0 flex items-center justify-center"
+                    style={{ background: bgHex }}
+                  >
+                    <span
+                      className="h-3 w-3 rounded-full"
+                      style={{ background: primaryHex }}
+                    />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium truncate">{p.name}</span>
+                      {p.source === "workspace" && (
+                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-muted text-muted-foreground shrink-0">
+                          Workspace
+                        </span>
+                      )}
+                    </div>
+                    {p.description && (
+                      <div className="text-[10px] text-muted-foreground truncate">
+                        {p.description}
+                      </div>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="h-px bg-border" />
+
         {TOKEN_GROUPS.map((group) => (
           <div key={group.label}>
             <h3 className="text-sm font-medium text-muted-foreground mb-3">

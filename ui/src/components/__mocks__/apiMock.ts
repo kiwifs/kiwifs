@@ -439,6 +439,10 @@ function createMockFetch(overrides: MockOverrides = {}) {
         });
       }
 
+      if (url.includes("/theme/presets")) {
+        return jsonResponse({ presets: [], allowedPresets: null, errors: [] });
+      }
+
       if (url.includes("/theme")) {
         return jsonResponse({ status: "ok" });
       }

@@ -444,6 +444,7 @@ type UIConfig struct {
 	Toolbar   ToolbarConfig    `toml:"toolbar"`
 	Editor    UIEditorConfig   `toml:"editor"`
 	Tags      UITagsConfig     `toml:"tags"`
+	Theme     UIThemeConfig    `toml:"theme"`
 	// TypedFences controls whether bare widget tags (```array, ```tree, …)
 	// render as widgets. A workspace importing a vault that already uses
 	// ```tree for directory listings can set it to false, or list only the
@@ -457,6 +458,34 @@ type UIConfig struct {
 // be an unreadable wall of YAML.
 func (u UIConfig) TypedFencesEnabled() bool {
 	return u.TypedFences == nil || *u.TypedFences
+}
+
+// UIThemeConfig controls workspace-defined theme presets and preset filtering
+// via [ui.theme] in config.toml.
+type UIThemeConfig struct {
+	// PresetsDir is the workspace-relative directory containing theme preset
+	// JSON files. Defaults to ".kiwi/themes".
+	PresetsDir string `toml:"presets_dir"`
+	// AllowedPresets restricts the presets available in the UI theme selector.
+	// Nil means all built-in and workspace presets are allowed.
+	AllowedPresets []string `toml:"allowed_presets"`
+}
+
+// ResolvedPresetsDir returns the cleaned workspace-relative presets directory,
+// falling back to ".kiwi/themes" when empty or unsafe.
+func (t UIThemeConfig) ResolvedPresetsDir() string {
+	raw := strings.TrimSpace(t.PresetsDir)
+	if raw == "" {
+		return ".kiwi/themes"
+	}
+	if filepath.IsAbs(raw) || strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "\\") {
+		return ".kiwi/themes"
+	}
+	rel := filepath.ToSlash(filepath.Clean(raw))
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, "../") || strings.Contains(rel, "..") {
+		return ".kiwi/themes"
+	}
+	return rel
 }
 
 // UITagsConfig controls which frontmatter keys render as header chips and

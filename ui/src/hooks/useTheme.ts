@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   applyKiwiTheme,
   applyKiwiCustomCSS,
@@ -8,7 +8,14 @@ import {
 import { api, getCurrentSpace, getPrimarySpace, onSpaceChange } from "../lib/api";
 import { guardedThemeAction } from "../lib/themeEditLock";
 import { useUIConfigStore } from "../lib/uiConfigStore";
-import { presets, presetToOverrides, findPreset } from "../themes";
+import {
+  presets as builtinPresets,
+  presetToOverrides,
+  findPreset,
+  mergePresets,
+  type ThemePreset,
+  type ThemePresetError,
+} from "../themes";
 import type { UserPreferences } from "../lib/userPreferences";
 
 export type Theme = "light" | "dark";
@@ -92,7 +99,8 @@ export function useTheme(options?: {
   toggleTheme: () => void;
   preset: string;
   setPreset: (name: string) => void;
-  presets: typeof presets;
+  presets: ThemePreset[];
+  presetErrors: ThemePresetError[];
   themeLocked: boolean;
 } {
   const themeLocked = useUIConfigStore((s) => s.themeLocked);
@@ -102,6 +110,48 @@ export function useTheme(options?: {
     if (typeof document === "undefined") return "light";
     return document.documentElement.classList.contains("dark") ? "dark" : "light";
   });
+
+  const [workspacePresets, setWorkspacePresets] = useState<ThemePreset[]>([]);
+  const [allowedPresets, setAllowedPresets] = useState<string[] | null>(null);
+  const [presetErrors, setPresetErrors] = useState<ThemePresetError[]>([]);
+
+  const presets = useMemo(
+    () => mergePresets(builtinPresets, workspacePresets, allowedPresets),
+    [workspacePresets, allowedPresets],
+  );
+
+  const loadWorkspacePresets = useCallback(() => {
+    api
+      .getThemePresets()
+      .then((res) => {
+        const ws: ThemePreset[] = (res.presets ?? []).map((p) => ({
+          id: p.id,
+          name: p.name,
+          description: p.description ?? "",
+          light: p.light,
+          dark: p.dark,
+          source: "workspace",
+        }));
+        setWorkspacePresets(ws);
+        setAllowedPresets(res.allowedPresets ?? null);
+        setPresetErrors(res.errors ?? []);
+      })
+      .catch(() => {
+        setWorkspacePresets([]);
+        setAllowedPresets(null);
+        setPresetErrors([]);
+      });
+  }, []);
+
+  useEffect(() => {
+    loadWorkspacePresets();
+  }, [loadWorkspacePresets]);
+
+  useEffect(() => {
+    return onSpaceChange(() => {
+      loadWorkspacePresets();
+    });
+  }, [loadWorkspacePresets]);
 
   const [preset, setPresetState] = useState(() => serverPreset || readLS(lsPreset(), "Kiwi"));
 
@@ -154,7 +204,7 @@ export function useTheme(options?: {
     api.getTheme().then((data) => {
       const name = data?.preset as string | undefined;
       if (name) {
-        const found = findPreset(name);
+        const found = findPreset(name, presets);
         if (found) {
           setPresetState(name);
           applyKiwiTheme(presetToOverrides(found));
@@ -165,7 +215,7 @@ export function useTheme(options?: {
         applyKiwiTheme(data as KiwiThemeOverrides);
       }
     }).catch(() => {});
-  }, []);
+  }, [presets]);
 
   useEffect(() => {
     const custom = getCustomTheme();
@@ -173,13 +223,13 @@ export function useTheme(options?: {
       applyKiwiTheme(custom);
       return;
     }
-    const found = findPreset(preset);
+    const found = findPreset(preset, presets);
     if (found) {
       applyKiwiTheme(presetToOverrides(found));
     } else {
       removeKiwiTheme();
     }
-  }, [preset]);
+  }, [preset, presets]);
 
   // Workspace custom CSS loads after theme tokens and applies on every boot/reload.
   useEffect(() => {
@@ -202,7 +252,7 @@ export function useTheme(options?: {
       const saved = readLS(lsPreset(), "");
       if (saved) {
         setPresetState(saved);
-        const found = findPreset(saved);
+        const found = findPreset(saved, presets);
         if (found) applyKiwiTheme(presetToOverrides(found));
         else removeKiwiTheme();
         return;
@@ -210,7 +260,7 @@ export function useTheme(options?: {
       api.getTheme().then((data) => {
         const name = data?.preset as string | undefined;
         if (name) {
-          const found = findPreset(name);
+          const found = findPreset(name, presets);
           if (found) {
             setPresetState(name);
             applyKiwiTheme(presetToOverrides(found));
@@ -224,7 +274,7 @@ export function useTheme(options?: {
         }
       }).catch(() => {});
     });
-  }, []);
+  }, [presets]);
 
   const toggleTheme = useCallback(() => {
     guardedThemeAction(themeLocked, () => {
@@ -243,12 +293,12 @@ export function useTheme(options?: {
       setPresetState(name);
       writeLS(lsPreset(), name);
       onPresetChange?.(name);
-      const found = findPreset(name);
+      const found = findPreset(name, presets);
       if (found) {
         api.putTheme({ preset: name, ...presetToOverrides(found) } as unknown as Record<string, unknown>).catch(() => {});
       }
     });
-  }, [themeLocked, onPresetChange]);
+  }, [themeLocked, onPresetChange, presets]);
 
-  return { theme, toggleTheme, preset, setPreset, presets, themeLocked };
+  return { theme, toggleTheme, preset, setPreset, presets, presetErrors, themeLocked };
 }

@@ -677,6 +677,53 @@ theme_locked = true
 	}
 }
 
+func TestUIThemeConfigTOML(t *testing.T) {
+	root := t.TempDir()
+	cfgDir := filepath.Join(root, ".kiwi")
+	_ = os.MkdirAll(cfgDir, 0755)
+	body := `
+[ui.theme]
+presets_dir = ".kiwi/themes/"
+allowed_presets = ["default", "corporate-light", "corporate-dark"]
+`
+	_ = os.WriteFile(filepath.Join(cfgDir, "config.toml"), []byte(body), 0644)
+	cfg, err := Load(root)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if cfg.UI.Theme.PresetsDir != ".kiwi/themes/" {
+		t.Fatalf("presets_dir = %q, want .kiwi/themes/", cfg.UI.Theme.PresetsDir)
+	}
+	if cfg.UI.Theme.ResolvedPresetsDir() != ".kiwi/themes" {
+		t.Fatalf("resolved presets_dir = %q, want .kiwi/themes", cfg.UI.Theme.ResolvedPresetsDir())
+	}
+	want := []string{"default", "corporate-light", "corporate-dark"}
+	if len(cfg.UI.Theme.AllowedPresets) != len(want) {
+		t.Fatalf("allowed_presets = %v, want %v", cfg.UI.Theme.AllowedPresets, want)
+	}
+	for i, v := range want {
+		if cfg.UI.Theme.AllowedPresets[i] != v {
+			t.Fatalf("allowed_presets[%d] = %q, want %q", i, cfg.UI.Theme.AllowedPresets[i], v)
+		}
+	}
+}
+
+func TestUIThemeConfigDefaultsAndTraversal(t *testing.T) {
+	empty := UIThemeConfig{}
+	if got := empty.ResolvedPresetsDir(); got != ".kiwi/themes" {
+		t.Fatalf("empty ResolvedPresetsDir() = %q, want .kiwi/themes", got)
+	}
+	if empty.AllowedPresets != nil {
+		t.Fatalf("empty AllowedPresets should be nil, got %v", empty.AllowedPresets)
+	}
+	for _, bad := range []string{"../outside", ".kiwi/../../outside", "/etc/themes"} {
+		cfg := UIThemeConfig{PresetsDir: bad}
+		if got := cfg.ResolvedPresetsDir(); got != ".kiwi/themes" {
+			t.Fatalf("ResolvedPresetsDir(%q) = %q, want .kiwi/themes", bad, got)
+		}
+	}
+}
+
 func TestLoadUITags(t *testing.T) {
 	root := t.TempDir()
 	cfgDir := filepath.Join(root, ".kiwi")

@@ -770,6 +770,21 @@ export const api = {
     return request(`${kiwiBase()}/theme`);
   },
 
+  async getThemePresets(): Promise<{
+    presets: {
+      id: string;
+      name: string;
+      description?: string;
+      light?: Record<string, string>;
+      dark?: Record<string, string>;
+      source?: "workspace" | "builtin";
+    }[];
+    allowedPresets: string[] | null;
+    errors: { file: string; error: string }[];
+  }> {
+    return request(`${kiwiBase()}/theme/presets`);
+  },
+
   async getEditorSlashCommands(): Promise<{
     commands: EditorSlashCommandConfig[];
     hide: string[];
