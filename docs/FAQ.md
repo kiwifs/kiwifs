@@ -187,6 +187,24 @@ The web UI is built as React components (`<KiwiTree />`, `<KiwiPage />`, `<KiwiE
 
 Yes. The UI uses CSS variables prefixed with `--kiwi-`. KiwiFS ships with several built-in themes (kiwi, ocean, forest, sunset, neutral) and you can create your own. It's built on shadcn/ui + Tailwind, so it drops into any shadcn project.
 
+A workspace can add its own presets as JSON files in `.kiwi/themes/`. Each file
+has an optional `name` and `description` plus `light` and/or `dark` token maps,
+in the same format as the built-in themes. A workspace preset with the same
+name as a built-in one replaces it. To change the directory or limit which
+presets are offered:
+
+```toml
+# .kiwi/config.toml
+[ui.theme]
+presets_dir = ".kiwi/themes"   # relative to the workspace root
+allowed_presets = ["default", "corporate-light", "corporate-dark"]
+```
+
+`default` refers to the built-in Kiwi theme. Leave `allowed_presets` unset to
+offer every preset. Set `"preset": "<name>"` in `.kiwi/theme.json` to make a
+preset the workspace default. Files that fail to parse are listed by
+`GET /api/kiwi/theme/presets`.
+
 ### Which editor mode should I use?
 
 The editor has three modes, switched from the toolbar. Your choice is
