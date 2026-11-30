@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.19.99](https://github.com/kiwifs/kiwifs/compare/v0.19.98...v0.19.99) (2026-11-30)
+
+
+### Features
+
+* **ui:** add workspace theme presets config ([#613](https://github.com/kiwifs/kiwifs/issues/613)) ([5e16dbd](https://github.com/kiwifs/kiwifs/commit/5e16dbdb5829f9cb500bdb033e2f19324da8261b))
+
+
+### Bug Fixes
+
+* keep server paths out of theme preset errors and document [ui.theme] ([#615](https://github.com/kiwifs/kiwifs/issues/615)) ([931886a](https://github.com/kiwifs/kiwifs/commit/931886af2fa083c81be2793437b261ec38873a21))
+
 ## [0.19.98](https://github.com/kiwifs/kiwifs/compare/v0.19.97...v0.19.98) (2026-11-28)
 
 
