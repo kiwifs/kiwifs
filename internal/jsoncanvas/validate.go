@@ -58,11 +58,11 @@ func Validate(content []byte) error {
 		return fmt.Errorf("%w: missing edges array", ErrInvalidDocument)
 	}
 	var nodes []json.RawMessage
-	if err := json.Unmarshal(*raw.Nodes, &nodes); err != nil {
+	if err := json.Unmarshal(*raw.Nodes, &nodes); err != nil || nodes == nil {
 		return fmt.Errorf("%w: nodes must be an array", ErrInvalidDocument)
 	}
 	var edges []json.RawMessage
-	if err := json.Unmarshal(*raw.Edges, &edges); err != nil {
+	if err := json.Unmarshal(*raw.Edges, &edges); err != nil || edges == nil {
 		return fmt.Errorf("%w: edges must be an array", ErrInvalidDocument)
 	}
 	return nil

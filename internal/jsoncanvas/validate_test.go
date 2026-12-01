@@ -1,6 +1,7 @@
 package jsoncanvas
 
 import (
+	"errors"
 	"testing"
 )
 
@@ -35,5 +36,31 @@ func TestValidate_rejectsMissingEdges(t *testing.T) {
 func TestValidate_rejectsInvalidJSON(t *testing.T) {
 	if err := Validate([]byte(`not json`)); err == nil {
 		t.Fatal("expected error for invalid JSON")
+	}
+}
+
+func TestValidate_rejectsNullNodesOrEdges(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+	}{
+		{"null nodes", `{"nodes":null,"edges":[]}`},
+		{"null edges", `{"nodes":[],"edges":null}`},
+		{"both null", `{"nodes":null,"edges":null}`},
+		{"whitespace null", `{"nodes":  null ,"edges":[]}`},
+		{"top-level null", `null`},
+		{"non-array nodes", `{"nodes":{},"edges":[]}`},
+		{"non-array edges", `{"nodes":[],"edges":"bad"}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := Validate([]byte(tc.raw))
+			if err == nil {
+				t.Fatalf("expected error for %s (%s)", tc.name, tc.raw)
+			}
+			if !errors.Is(err, ErrInvalidDocument) {
+				t.Fatalf("expected ErrInvalidDocument for %s, got %v", tc.name, err)
+			}
+		})
 	}
 }
