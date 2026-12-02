@@ -40,5 +40,6 @@ describe("resolveOverlayDismiss", () => {
     expect(resolveOverlayDismiss({ ...closed, kanbanOpen: true })).toBe("kanban");
     expect(resolveOverlayDismiss({ ...closed, calendarOpen: true })).toBe("calendar");
     expect(resolveOverlayDismiss({ ...closed, timelineOpen: true, calendarOpen: true })).toBe("timeline");
+    expect(resolveOverlayDismiss({ ...closed, themeEditorOpen: true })).toBe("themeEditor");
   });
 });
