@@ -10,6 +10,7 @@ import { getCustomTheme, setCustomTheme } from "../hooks/useTheme";
 import { api } from "../lib/api";
 import {
   presets as builtinPresets,
+  findPreset,
   mergePresets,
   presetId,
   presetToOverrides,
@@ -278,25 +279,43 @@ interface Props {
   onClose: () => void;
   onPresetReset: () => void;
   embedded?: boolean;
+  /** Active preset name/id from `useTheme()` so the picker highlights the current choice. */
+  activePreset?: string;
+  /** Persist a selected preset (e.g. `useTheme().setPreset`). */
+  onSelectPreset?: (name: string) => void;
+  /** Preloaded presets from `useTheme()`; falls back to fetching via `api.getThemePresets()`. */
+  presets?: ThemePreset[];
+  /** Preloaded preset validation errors from `useTheme()`. */
+  presetErrors?: ThemePresetError[];
 }
 
-export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
+export function KiwiThemeEditor({
+  onClose,
+  onPresetReset,
+  embedded,
+  activePreset,
+  onSelectPreset,
+  presets: externalPresets,
+  presetErrors: externalPresetErrors,
+}: Props) {
   const [isDark, setIsDark] = useState(() => document.documentElement.classList.contains("dark"));
   const [lightTokens, setLightTokens] = useState<KiwiTokens>({});
   const [darkTokens, setDarkTokens] = useState<KiwiTokens>({});
   const [workspacePresets, setWorkspacePresets] = useState<ThemePreset[]>([]);
   const [allowedPresets, setAllowedPresets] = useState<string[] | null>(null);
-  const [presetErrors, setPresetErrors] = useState<ThemePresetError[]>([]);
+  const [fetchedPresetErrors, setFetchedPresetErrors] = useState<ThemePresetError[]>([]);
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
   const [importError, setImportError] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const availablePresets = useMemo(
-    () => mergePresets(builtinPresets, workspacePresets, allowedPresets),
-    [workspacePresets, allowedPresets],
+    () => externalPresets ?? mergePresets(builtinPresets, workspacePresets, allowedPresets),
+    [externalPresets, workspacePresets, allowedPresets],
   );
+  const presetErrors = externalPresetErrors ?? fetchedPresetErrors;
 
   useEffect(() => {
+    if (externalPresets !== undefined) return;
     let active = true;
     api
       .getThemePresets()
@@ -312,18 +331,24 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
         }));
         setWorkspacePresets(ws);
         setAllowedPresets(res.allowedPresets ?? null);
-        setPresetErrors(res.errors ?? []);
+        setFetchedPresetErrors(res.errors ?? []);
       })
       .catch(() => {
         if (!active) return;
         setWorkspacePresets([]);
         setAllowedPresets(null);
-        setPresetErrors([]);
+        setFetchedPresetErrors([]);
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [externalPresets]);
+
+  useEffect(() => {
+    if (!activePreset || getCustomTheme()) return;
+    const match = findPreset(activePreset, availablePresets);
+    setSelectedPresetId(match ? presetId(match) : null);
+  }, [activePreset, availablePresets]);
 
   useEffect(() => {
     const observer = new MutationObserver(() => {
@@ -359,6 +384,7 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
 
   const updateToken = useCallback(
     (key: string, hex: string) => {
+      setSelectedPresetId(null);
       const hsl = hexToHsl(hex);
       setActiveTokens((prev) => {
         const next = { ...prev, [key]: hsl };
@@ -374,6 +400,7 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
 
   const updateTextToken = useCallback(
     (key: string, value: string) => {
+      setSelectedPresetId(null);
       setActiveTokens((prev) => {
         const next = { ...prev, [key]: value || undefined };
         if (!value) delete next[key];
@@ -405,14 +432,19 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
     URL.revokeObjectURL(url);
   }, [lightTokens, darkTokens]);
 
-  const handleSelectPreset = useCallback((p: ThemePreset) => {
-    setImportError(null);
-    setSelectedPresetId(presetId(p));
-    const overrides = presetToOverrides(p);
-    if (overrides.light) setLightTokens(overrides.light);
-    if (overrides.dark) setDarkTokens(overrides.dark);
-    applyKiwiTheme(overrides);
-  }, []);
+  const handleSelectPreset = useCallback(
+    (p: ThemePreset) => {
+      const id = presetId(p);
+      setImportError(null);
+      setSelectedPresetId(id);
+      const overrides = presetToOverrides(p);
+      setLightTokens(overrides.light ?? {});
+      setDarkTokens(overrides.dark ?? {});
+      onSelectPreset?.(id);
+      applyKiwiTheme(overrides);
+    },
+    [onSelectPreset],
+  );
 
   const handleImport = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -444,6 +476,7 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
 
   const handleReset = useCallback(() => {
     setCustomTheme(null);
+    setSelectedPresetId(null);
     onPresetReset();
     onClose();
   }, [onPresetReset, onClose]);
@@ -493,6 +526,7 @@ export function KiwiThemeEditor({ onClose, onPresetReset, embedded }: Props) {
                   type="button"
                   onClick={() => handleSelectPreset(p)}
                   data-preset-id={id}
+                  aria-pressed={isSelected}
                   className={`flex items-center gap-2.5 text-left rounded-md border px-2.5 py-2 transition-colors cursor-pointer ${
                     isSelected
                       ? "border-primary bg-accent"
