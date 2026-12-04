@@ -6,7 +6,8 @@ import (
 
 // RewriteLinks replaces wiki-link targets in content that resolve to oldTarget
 // with newTarget. Returns the modified content and whether any changes were made.
-// Links inside fenced code blocks (```) are not rewritten.
+// Links inside fenced code blocks (``` / ~~~), indented code blocks, and inline
+// code spans are not rewritten, matching Extract's CommonMark code-region rules.
 func RewriteLinks(content string, oldTarget string, newTarget string) (string, bool) {
 	if oldTarget == "" || newTarget == "" {
 		return content, false
@@ -15,15 +16,52 @@ func RewriteLinks(content string, oldTarget string, newTarget string) (string, b
 	oldForms := targetFormsLower(oldTarget)
 	lines := strings.Split(content, "\n")
 	changed := false
-	inCodeBlock := false
+	inFence := false
+	inIndented := false
+	var fenceChar byte
+	var fenceRunLen int
+	prevBlank := true
 
 	for i, line := range lines {
-		trimmed := strings.TrimSpace(line)
-		if strings.HasPrefix(trimmed, "```") {
-			inCodeBlock = !inCodeBlock
+		if inFence {
+			if isClosingCodeFence(line, fenceChar, fenceRunLen) {
+				inFence = false
+				prevBlank = true
+			}
 			continue
 		}
-		if inCodeBlock {
+		if inIndented {
+			if hasIndentedCodePrefix(line) {
+				continue
+			}
+			if strings.TrimSpace(line) == "" {
+				continue
+			}
+			inIndented = false
+		}
+
+		if m := openFenceRe.FindStringSubmatch(line); m != nil {
+			marker := m[1]
+			info := m[2]
+			ch := marker[0]
+			runLen := len(marker)
+			if ch == '`' && strings.ContainsRune(info, '`') {
+				prevBlank = false
+			} else {
+				inFence = true
+				fenceChar = ch
+				fenceRunLen = runLen
+				prevBlank = true
+				continue
+			}
+		} else if prevBlank && hasIndentedCodePrefix(line) {
+			inIndented = true
+			continue
+		} else {
+			prevBlank = strings.TrimSpace(line) == ""
+		}
+
+		if prevBlank {
 			continue
 		}
 		newLine := rewriteLinksInLine(line, oldForms, newTarget)
@@ -84,24 +122,33 @@ type lineSegment struct {
 
 func splitInlineCode(line string) []lineSegment {
 	var segments []lineSegment
-	rest := line
-	for {
-		idx := strings.Index(rest, "`")
-		if idx < 0 {
-			segments = append(segments, lineSegment{text: rest, isCode: false})
-			break
+	textStart := 0
+	i := 0
+	for i < len(line) {
+		if line[i] != '`' {
+			i++
+			continue
 		}
-		if idx > 0 {
-			segments = append(segments, lineSegment{text: rest[:idx], isCode: false})
+		openStart := i
+		openLen := 0
+		for i < len(line) && line[i] == '`' {
+			openLen++
+			i++
 		}
-		rest = rest[idx:]
-		end := strings.Index(rest[1:], "`")
-		if end < 0 {
-			segments = append(segments, lineSegment{text: rest, isCode: false})
-			break
+		closeIdx := findClosingBackticks([]byte(line[i:]), openLen)
+		if closeIdx < 0 {
+			continue
 		}
-		segments = append(segments, lineSegment{text: rest[:end+2], isCode: true})
-		rest = rest[end+2:]
+		if openStart > textStart {
+			segments = append(segments, lineSegment{text: line[textStart:openStart], isCode: false})
+		}
+		spanEnd := i + closeIdx + openLen
+		segments = append(segments, lineSegment{text: line[openStart:spanEnd], isCode: true})
+		i = spanEnd
+		textStart = spanEnd
+	}
+	if textStart < len(line) || len(segments) == 0 {
+		segments = append(segments, lineSegment{text: line[textStart:], isCode: false})
 	}
 	return segments
 }

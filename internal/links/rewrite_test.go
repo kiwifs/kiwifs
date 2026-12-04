@@ -1,6 +1,7 @@
 package links
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -157,6 +158,112 @@ func TestRewriteLinks_NestedCodeBlocksAndInlineCode(t *testing.T) {
 		t.Fatal("expected changed=true")
 	}
 	want := "Real [[authentication]] link.\n```\ncode [[auth]] block\n```\nAnother `[[auth]]` inline.\nFinal [[authentication]] real."
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRewriteLinks_TildeAndNestedLengthCodeFences(t *testing.T) {
+	content := strings.Join([]string{
+		"Before [[auth]].",
+		"~~~markdown",
+		"[[auth]] inside tilde fence",
+		"```",
+		"still inside tilde fence [[auth]]",
+		"~~~",
+		"Between [[auth]].",
+		"````markdown",
+		"```",
+		"[[auth]] inside four-backtick fence",
+		"```info-string-cannot-close",
+		"[[auth]] still inside four-backtick fence",
+		"````",
+		"After [[auth]].",
+	}, "\n")
+
+	got, changed := RewriteLinks(content, "auth.md", "authentication")
+	if !changed {
+		t.Fatal("expected changed=true")
+	}
+	want := strings.Join([]string{
+		"Before [[authentication]].",
+		"~~~markdown",
+		"[[auth]] inside tilde fence",
+		"```",
+		"still inside tilde fence [[auth]]",
+		"~~~",
+		"Between [[authentication]].",
+		"````markdown",
+		"```",
+		"[[auth]] inside four-backtick fence",
+		"```info-string-cannot-close",
+		"[[auth]] still inside four-backtick fence",
+		"````",
+		"After [[authentication]].",
+	}, "\n")
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+func TestRewriteLinks_MultiBacktickInlineCodeAndInlineTripleBackticks(t *testing.T) {
+	content := "Use ``[[auth]]`` or ``see `[[auth]]` here`` and ```[[auth]]``` inline, plus [[auth]]."
+	got, changed := RewriteLinks(content, "auth.md", "authentication")
+	if !changed {
+		t.Fatal("expected changed=true")
+	}
+	want := "Use ``[[auth]]`` or ``see `[[auth]]` here`` and ```[[auth]]``` inline, plus [[authentication]]."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	// Unmatched double backticks should not swallow a following single-backtick span or real link.
+	unmatched := "Literal `` prefix and `[[auth]]` inline and [[auth]] real."
+	got, changed = RewriteLinks(unmatched, "auth.md", "authentication")
+	if !changed {
+		t.Fatal("expected changed=true for unmatched backticks case")
+	}
+	want = "Literal `` prefix and `[[auth]]` inline and [[authentication]] real."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+
+	// A line starting with triple backticks followed by more backticks on the same
+	// line is an inline code span (CommonMark §4.5), not a fenced code block.
+	inlineTripleAtStart := "```[[auth]]``` and [[auth]]\nNext line [[auth]]."
+	got, changed = RewriteLinks(inlineTripleAtStart, "auth.md", "authentication")
+	if !changed {
+		t.Fatal("expected changed=true for line-leading inline triple backticks")
+	}
+	want = "```[[auth]]``` and [[authentication]]\nNext line [[authentication]]."
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+func TestRewriteLinks_IndentedCodeBlockVsListContinuation(t *testing.T) {
+	content := strings.Join([]string{
+		"- list item",
+		"    continuation [[auth]] is rewritten",
+		"",
+		"    [[auth]] inside indented code block is kept",
+		"\t[[auth]] inside tab-indented code block is kept",
+		"",
+		"Final [[auth]].",
+	}, "\n")
+	got, changed := RewriteLinks(content, "auth.md", "authentication")
+	if !changed {
+		t.Fatal("expected changed=true")
+	}
+	want := strings.Join([]string{
+		"- list item",
+		"    continuation [[authentication]] is rewritten",
+		"",
+		"    [[auth]] inside indented code block is kept",
+		"\t[[auth]] inside tab-indented code block is kept",
+		"",
+		"Final [[authentication]].",
+	}, "\n")
 	if got != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
