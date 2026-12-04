@@ -80,9 +80,22 @@ func (e *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		Data []struct {
 			Embedding []float32 `json:"embedding"`
 		} `json:"data"`
+		Usage *struct {
+			PromptTokens int64 `json:"prompt_tokens"`
+			TotalTokens  int64 `json:"total_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("openai embed: decode: %w", err)
+	}
+	if parsed.Usage != nil {
+		// An embedding has no completion, so prompt_tokens is the whole bill;
+		// some OpenAI-compatible servers fill in only total_tokens.
+		tokens := parsed.Usage.PromptTokens
+		if tokens == 0 {
+			tokens = parsed.Usage.TotalTokens
+		}
+		ReportUsage(ctx, tokens)
 	}
 	out := make([][]float32, len(parsed.Data))
 	for i, d := range parsed.Data {
