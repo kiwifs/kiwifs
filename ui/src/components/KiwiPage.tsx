@@ -38,10 +38,8 @@ import {
   type BookOrder,
 } from "@kw/lib/bookOrder";
 import { stripObsidianComments } from "@kw/lib/remarkPlugins";
-import { resetClocks } from "@kw/widgets/playbackClock";
 import { kiwiRehypePlugins, kiwiRemarkPlugins, useKiwiMarkdownComponents } from "@kw/lib/markdownPipeline";
-import { resetPageVars } from "@kw/lib/pageVars";
-import { resetPageData } from "@kw/lib/pageData";
+import { enterPageScope, leavePageScope } from "@kw/lib/pageScope";
 
 const pageRehypePlugins = kiwiRehypePlugins();
 const notesRehypePlugins = kiwiRehypePlugins({ autolinkHeadings: false });
@@ -205,21 +203,6 @@ function stripDuplicateTitle(body: string, meta: Record<string, unknown>): strin
   return body;
 }
 
-/**
- * Playback clocks, `{% range %}` variables and `kiwi-data` records belong to
- * the page they were declared on. Module-level so remounting the same page
- * (closing the editor) keeps them, while arriving at another page clears them.
- */
-let scopedPagePath: string | null = null;
-
-function enterPageScope(path: string) {
-  if (path === scopedPagePath) return;
-  scopedPagePath = path;
-  resetClocks();
-  resetPageVars();
-  resetPageData();
-}
-
 export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, onEdit, onHistory, onRevealInTree, onToggleStar, isStarred, onTogglePin, isPinned, onDeleted, onDuplicated, onMoved, onTagClick, refreshKey, onPublishedChanged, onWikiLinkClick, onHeadingVisible: _onHeadingVisible, className }: Props) {
   const isHeadless = contentProp != null;
   const nav = onNavigate ?? (() => {});
@@ -243,14 +226,17 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
   const [localNote, setLocalNote] = useState<string | null>(null);
   const [bookOrder, setBookOrder] = useState<BookOrder | null>(null);
   const proseRef = useRef<HTMLDivElement>(null);
+  const [scopePane] = useState(() => ({}));
 
   // A layout effect on the path, not on the content: the outgoing page's
   // content is still rendered in this commit and the next page's widgets
   // mount only once its file has loaded, so nothing of the new page can have
   // joined a clock yet. Headless hosts own their content's lifecycle.
   useLayoutEffect(() => {
-    if (!isHeadless) enterPageScope(path);
-  }, [path, isHeadless]);
+    if (isHeadless) return;
+    enterPageScope(scopePane, path);
+    return () => leavePageScope(scopePane);
+  }, [path, isHeadless, scopePane]);
 
   // In headless mode, sync content from prop
   useEffect(() => {
@@ -499,7 +485,7 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
         <div className="max-w-6xl mx-auto px-4 md:px-8 py-6">
           {/* ── Page header zone (hidden in headless/static mode) ── */}
           {!isHeadless && <div className="mb-6">
-            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-4">
+            <div className="kiwi-page-header flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 sm:gap-4">
               <div className="min-w-0">
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-foreground leading-tight">
                   {frontmatterTitle || titleize(path)}

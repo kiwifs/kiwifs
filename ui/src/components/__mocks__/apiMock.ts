@@ -640,6 +640,7 @@ function createMockFetch(overrides: MockOverrides = {}) {
             toggle_bases: "mod+shift+b",
             toggle_timeline: "mod+shift+t",
             toggle_kanban: "mod+shift+w",
+            toggle_split_view: "mod+\\",
             toggle_mode: "mod+shift+e",
             shortcuts_help: "mod+/",
             undo: "mod+z",

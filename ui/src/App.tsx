@@ -36,6 +36,7 @@ import { KiwiTimeline } from "./components/KiwiTimeline";
 import { KiwiCalendar } from "./components/KiwiCalendar";
 import { KiwiKanban } from "./components/KiwiKanban";
 import { KiwiRecentStart } from "./components/KiwiRecentStart";
+import { KiwiSplitLayout, KiwiSplitPane } from "./components/KiwiSplitPane";
 import { KanbanDragProvider } from "./components/kanban/KanbanDragProvider";
 import { NewPageDialog } from "./components/NewPageDialog";
 import { KeyboardShortcuts } from "./components/KeyboardShortcuts";
@@ -51,6 +52,7 @@ import { usePinnedPages } from "./hooks/usePinnedPages";
 import { useKeybindings } from "./hooks/useKeybindings";
 import { useUIConfig } from "./hooks/useUIConfig";
 import { usePreferences } from "./hooks/usePreferences";
+import { useSplitView } from "./hooks/useSplitView";
 import { viewFromEditorMode } from "./lib/editorMode";
 import { formatChordDisplay, isBareHelpKey, matchBoundAction, type KeybindingAction } from "./lib/kiwiKeybindings";
 import { resolveOverlayDismiss } from "./lib/overlayDismiss";
@@ -86,6 +88,7 @@ import {
 import { migrateSpaceScopedKeys } from "./lib/spaceStorage";
 import { useTheme } from "./hooks/useTheme";
 import { isMarkdown, isCanvasFile, isExcalidrawFile } from "./lib/paths";
+import { canOpenInSplit, OpenInSplitContext } from "./lib/splitView";
 import { type TreeRevealRequest } from "./lib/treeReveal";
 import { invalidatePagePreview } from "./lib/pagePreview";
 import { HostToolbarActions } from "./components/HostToolbarActions";
@@ -226,6 +229,7 @@ export default function App() {
   const { starred, toggle: toggleStar, isStarred } = useStarredPages(currentSpace);
   const { pinned, toggle: togglePin, isPinned } = usePinnedPages(currentSpace);
   const { bindings, conflicts } = useKeybindings();
+  const split = useSplitView(getCurrentSpace());
   const { config: uiConfig, loaded: uiConfigLoaded } = useUIConfig();
   const resolvedStartPage = resolveStartPage(uiConfig.startPage);
   const editorRef = useRef<{ save: () => Promise<void>; toggleMode?: () => void } | null>(null);
@@ -251,7 +255,13 @@ export default function App() {
     timelineOpen,
     calendarOpen,
     kanbanOpen,
+    splitOpen: false,
+    pageViewHidden: false,
   });
+  // Something other than the page view fills <main>, hiding any split view.
+  const pageViewHidden =
+    basesOpen || canvasOpen || whiteboardOpen || timelineOpen || calendarOpen || kanbanOpen ||
+    dataOpen || refactorOpen || graphOpen || (historyOpen && !!activePath);
   stateRef.current = {
     editing,
     activePath,
@@ -268,7 +278,24 @@ export default function App() {
     timelineOpen,
     calendarOpen,
     kanbanOpen,
+    splitOpen: split.pane !== null,
+    pageViewHidden,
   };
+
+  // Stable, so tree rows and wiki links that offer "Open in split view" do
+  // not re-render with every change to the app's state.
+  const openInSplitRef = useRef<(path: string) => void>(() => {});
+  openInSplitRef.current = (path: string) => {
+    // With no page in the main pane there is nothing to show it beside.
+    if (!activePath || !canOpenInSplit(path)) {
+      navigate(path);
+      return;
+    }
+    closeAllViews();
+    split.open(path);
+    recordVisit(path);
+  };
+  const openInSplit = useCallback((path: string) => openInSplitRef.current(path), []);
 
   useEffect(() => {
     dispatchPageChanged(activePath);
@@ -449,6 +476,13 @@ export default function App() {
           setKanbanOpen(next);
           break;
         }
+        case "toggle_split_view":
+          if (state.splitOpen && !state.pageViewHidden) split.close();
+          else if (state.splitOpen) closeAllViews();
+          else if (canOpenInSplit(state.activePath)) openInSplit(state.activePath);
+          else return;
+          e.preventDefault();
+          break;
         case "shortcuts_help":
           e.preventDefault();
           setShortcutsOpen((v) => !v);
@@ -518,7 +552,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bindings, closeAllViews, features, sidebarOpen, toggleSidebar]);
+  }, [bindings, closeAllViews, features, openInSplit, sidebarOpen, split.close, toggleSidebar]);
 
 const handleSpaceSwitch = useCallback(() => {
     setActivePath(null);
@@ -712,10 +746,15 @@ const handleSpaceSwitch = useCallback(() => {
     return () => window.removeEventListener("popstate", onPopState);
   }, [isCloudMode, isDemoMode]);
 
-  function revealActivePageInTree() {
-    if (!activePath) return;
+  function revealInTree(path: string | null) {
+    if (!path) return;
     setSidebarOpen(true);
-    setTreeRevealRequest((prev) => ({ path: activePath, nonce: (prev?.nonce ?? 0) + 1 }));
+    setTreeRevealRequest((prev) => ({ path, nonce: (prev?.nonce ?? 0) + 1 }));
+  }
+
+  function searchTag(tag: string) {
+    setSearchQuery(`tag:${tag}`);
+    setSearchOpen(true);
   }
 
   function navigate(path: string) {
@@ -739,8 +778,7 @@ const handleSpaceSwitch = useCallback(() => {
       return;
     }
     if (!isMarkdown(path)) {
-      const folder = findFolder(tree, path);
-      const target = folder ? firstMarkdown(folder) : `${path}/index.md`;
+      const target = folderPage(tree, path);
       if (target) {
         setActivePath(target);
         setEditing(false);
@@ -764,9 +802,63 @@ const handleSpaceSwitch = useCallback(() => {
     if (isMobile) setSidebarOpen(false);
   }
 
+  /** Navigation inside the split view's secondary pane. */
+  function navigateSplit(path: string) {
+    // The pane has no start page of its own; going home from it closes it.
+    if (!path) {
+      split.close();
+      return;
+    }
+    const target = isMarkdown(path) ? path : folderPage(tree, path);
+    if (!target) return;
+    if (!canOpenInSplit(target)) {
+      navigate(target);
+      return;
+    }
+    split.navigate(target);
+    recordVisit(target);
+  }
+
   useEffect(() => {
     if (isMobile) setSidebarOpen(false);
   }, [isMobile]);
+
+  const pane = split.pane;
+  const splitPane = pane && !isMobile ? (
+    <KiwiSplitPane
+      path={pane.path}
+      version={pane.version}
+      tree={tree}
+      refreshKey={refreshKey}
+      bindings={bindings}
+      onNavigate={navigateSplit}
+      onClose={split.close}
+      onSaved={() => setRefreshKey((k) => k + 1)}
+      onDeleted={() => {
+        split.close();
+        setRefreshKey((k) => k + 1);
+      }}
+      onDuplicated={(p) => {
+        setRefreshKey((k) => k + 1);
+        navigateSplit(p);
+      }}
+      onMoved={(p) => {
+        setRefreshKey((k) => k + 1);
+        navigateSplit(p);
+      }}
+      onRevealInTree={() => revealInTree(pane.path)}
+      onToggleStar={() => toggleStar(pane.path)}
+      isStarred={isStarred(pane.path)}
+      onTogglePin={() => togglePin(pane.path)}
+      isPinned={isPinned(pane.path)}
+      onTagClick={searchTag}
+      onPublishedChanged={refreshPublishedPages}
+      editorModePref={prefs.default_view}
+      onEditorModeChange={(mode) => updatePreferences({ default_view: viewFromEditorMode(mode) })}
+      vimPref={prefs.vim_mode}
+      onVimChange={(on) => updatePreferences({ vim_mode: on })}
+    />
+  ) : null;
 
   const atStartPage =
     !activePath &&
@@ -778,6 +870,7 @@ const handleSpaceSwitch = useCallback(() => {
 
   return (
     <TooltipProvider delayDuration={250}>
+      <OpenInSplitContext.Provider value={isMobile ? null : openInSplit}>
       <KanbanDragProvider>
         <div className="h-full flex flex-col bg-background text-foreground">
         {/* ── Header: full-width app bar ── */}
@@ -1008,88 +1101,100 @@ const handleSpaceSwitch = useCallback(() => {
                 path={activePath}
                 onClose={() => setHistoryOpen(false)}
                 onRestored={() => setRefreshKey((k) => k + 1)}
-              />
-            ) : editing && activePath ? (
-              <KiwiEditor
-                path={activePath}
-                tree={tree}
-                saveRef={editorRef}
-                editorModePref={prefs.default_view}
-                onEditorModeChange={(mode) =>
-                  updatePreferences({ default_view: viewFromEditorMode(mode) })
-                }
-                vimPref={prefs.vim_mode}
-                onVimChange={(on) => updatePreferences({ vim_mode: on })}
-                onClose={() => setEditing(false)}
-                onNavigate={navigate}
-                onSaved={() => {
-                  setEditing(false);
-                  setRefreshKey((k) => k + 1);
+                onCompare={isMobile ? undefined : (version) => {
+                  setHistoryOpen(false);
+                  split.open(activePath, version);
                 }}
-              />
-            ) : activePath ? (
-              <KiwiPage
-                path={activePath}
-                tree={tree}
-                onNavigate={navigate}
-                onEdit={features.edit ? () => setEditing(true) : undefined}
-                onHistory={features.history ? () => setHistoryOpen(true) : undefined}
-                onRevealInTree={revealActivePageInTree}
-                onToggleStar={() => toggleStar(activePath)}
-                isStarred={isStarred(activePath)}
-                onTogglePin={() => togglePin(activePath)}
-                isPinned={isPinned(activePath)}
-                onDeleted={() => {
-                  setActivePath(null);
-                  setRefreshKey((k) => k + 1);
-                }}
-                onDuplicated={(p) => {
-                  setRefreshKey((k) => k + 1);
-                  navigate(p);
-                }}
-                onMoved={(p) => {
-                  setRefreshKey((k) => k + 1);
-                  navigate(p);
-                }}
-                onTagClick={(tag) => {
-                  setSearchQuery(`tag:${tag}`);
-                  setSearchOpen(true);
-                }}
-                refreshKey={refreshKey}
-                onPublishedChanged={refreshPublishedPages}
-              />
-            ) : treeLoading || !uiConfigLoaded ? (
-              <div className="flex h-full items-center justify-center">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              </div>
-            ) : showRecentStart ? (
-              <KiwiRecentStart
-                onOpen={(p) => navigate(p)}
-                onEdit={(p) => {
-                  setActivePath(p);
-                  setEditing(true);
-                }}
-              />
-            ) : showWelcomeStart ? (
-              <WelcomeScreen
-                branding={branding}
-                bindings={bindings}
-                onNewPage={features.edit ? () => { setNewFolder(undefined); setNewOpen(true); } : undefined}
-                onSearch={() => setSearchOpen(true)}
-                onGraph={features.graph ? () => setGraphOpen(true) : undefined}
-                onData={features.data_sources ? () => setDataOpen(true) : undefined}
-                onBases={features.bases ? () => setBasesOpen(true) : undefined}
-                onTimeline={features.timeline ? () => setTimelineOpen(true) : undefined}
               />
             ) : (
-              <div className="flex h-full items-center justify-center">
-                <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-              </div>
+              <KiwiSplitLayout
+                size={split.size}
+                onResize={split.resize}
+                secondary={splitPane}
+                unavailable={split.pane !== null && isMobile}
+                onCloseSplit={split.close}
+              >
+                {editing && activePath ? (
+                  <KiwiEditor
+                    path={activePath}
+                    tree={tree}
+                    saveRef={editorRef}
+                    editorModePref={prefs.default_view}
+                    onEditorModeChange={(mode) =>
+                      updatePreferences({ default_view: viewFromEditorMode(mode) })
+                    }
+                    vimPref={prefs.vim_mode}
+                    onVimChange={(on) => updatePreferences({ vim_mode: on })}
+                    onClose={() => setEditing(false)}
+                    onNavigate={navigate}
+                    onSaved={() => {
+                      setEditing(false);
+                      setRefreshKey((k) => k + 1);
+                    }}
+                  />
+                ) : activePath ? (
+                  <KiwiPage
+                    path={activePath}
+                    tree={tree}
+                    onNavigate={navigate}
+                    onEdit={features.edit ? () => setEditing(true) : undefined}
+                    onHistory={features.history ? () => setHistoryOpen(true) : undefined}
+                    onRevealInTree={() => revealInTree(activePath)}
+                    onToggleStar={() => toggleStar(activePath)}
+                    isStarred={isStarred(activePath)}
+                    onTogglePin={() => togglePin(activePath)}
+                    isPinned={isPinned(activePath)}
+                    onDeleted={() => {
+                      setActivePath(null);
+                      setRefreshKey((k) => k + 1);
+                    }}
+                    onDuplicated={(p) => {
+                      setRefreshKey((k) => k + 1);
+                      navigate(p);
+                    }}
+                    onMoved={(p) => {
+                      setRefreshKey((k) => k + 1);
+                      navigate(p);
+                    }}
+                    onTagClick={searchTag}
+                    refreshKey={refreshKey}
+                    onPublishedChanged={refreshPublishedPages}
+                  />
+                ) : treeLoading || !uiConfigLoaded ? (
+                  <div className="flex h-full items-center justify-center">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  </div>
+                ) : showRecentStart ? (
+                  <KiwiRecentStart
+                    onOpen={(p) => navigate(p)}
+                    onEdit={(p) => {
+                      setActivePath(p);
+                      setEditing(true);
+                    }}
+                  />
+                ) : showWelcomeStart ? (
+                  <WelcomeScreen
+                    branding={branding}
+                    bindings={bindings}
+                    onNewPage={features.edit ? () => { setNewFolder(undefined); setNewOpen(true); } : undefined}
+                    onSearch={() => setSearchOpen(true)}
+                    onGraph={features.graph ? () => setGraphOpen(true) : undefined}
+                    onData={features.data_sources ? () => setDataOpen(true) : undefined}
+                    onBases={features.bases ? () => setBasesOpen(true) : undefined}
+                    onTimeline={features.timeline ? () => setTimelineOpen(true) : undefined}
+                  />
+                ) : (
+                  <div className="flex h-full items-center justify-center">
+                    <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                  </div>
+                )}
+              </KiwiSplitLayout>
             )}
           </main>
         </div>
         </div>
       </KanbanDragProvider>
+      </OpenInSplitContext.Provider>
 
       {/* Modals */}
       <KiwiSearch
@@ -1273,6 +1378,12 @@ function findFolder(t: TreeEntry | null, path: string): TreeEntry | null {
     }
   }
   return null;
+}
+
+/** The page a folder link opens: its index, else its first page. */
+function folderPage(t: TreeEntry | null, path: string): string | null {
+  const folder = findFolder(t, path);
+  return folder ? firstMarkdown(folder) : `${path}/index.md`;
 }
 
 function firstMarkdown(t: TreeEntry): string | null {

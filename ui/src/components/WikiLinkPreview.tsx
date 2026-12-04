@@ -1,7 +1,16 @@
 import { useEffect, useState, type ReactElement } from "react";
+import { Columns2, Copy, ExternalLink } from "lucide-react";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@kw/components/ui/hover-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@kw/components/ui/card";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuTrigger,
+} from "@kw/components/ui/context-menu";
 import { loadPagePreview, type PagePreview } from "@kw/lib/pagePreview";
+import { canOpenInSplit, useOpenInSplit } from "@kw/lib/splitView";
 
 export type PreviewState =
   | { status: "loading" }
@@ -18,6 +27,7 @@ type Props = {
 };
 
 export function WikiLinkPreview({ path, missing = false, children }: Props) {
+  const openInSplit = useOpenInSplit();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<PreviewState>(missing ? { status: "missing" } : { status: "loading" });
 
@@ -42,15 +52,26 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
     };
   }, [open, path, missing]);
 
+  const trigger = (
+    <HoverCardTrigger
+      asChild
+      // Radix also opens on focus; keep tab navigation free of popovers.
+      onFocus={(e) => e.preventDefault()}
+    >
+      {children}
+    </HoverCardTrigger>
+  );
+
   return (
     <HoverCard openDelay={300} closeDelay={100} open={open} onOpenChange={setOpen}>
-      <HoverCardTrigger
-        asChild
-        // Radix also opens on focus; keep tab navigation free of popovers.
-        onFocus={(e) => e.preventDefault()}
-      >
-        {children}
-      </HoverCardTrigger>
+      {openInSplit && !missing && canOpenInSplit(path) ? (
+        <ContextMenu onOpenChange={(menuOpen) => menuOpen && setOpen(false)}>
+          <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
+          <WikiLinkMenu href={(children.props as { href?: string }).href} onOpenInSplit={() => openInSplit(path)} />
+        </ContextMenu>
+      ) : (
+        trigger
+      )}
       <HoverCardContent
         align="start"
         className="w-80 max-w-[320px] border-0 bg-transparent p-0 shadow-none"
@@ -59,6 +80,39 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
         <PreviewCard path={path} state={state} />
       </HoverCardContent>
     </HoverCard>
+  );
+}
+
+/**
+ * Right-clicking a wiki link opens this instead of the browser's menu, so it
+ * keeps the browser's two link actions people reach for.
+ */
+function WikiLinkMenu({ href, onOpenInSplit }: { href?: string; onOpenInSplit: () => void }) {
+  const url = href ? new URL(href, window.location.href).href : null;
+  return (
+    <ContextMenuContent>
+      <ContextMenuItem onSelect={onOpenInSplit}>
+        <Columns2 className="h-3.5 w-3.5" />
+        Open in split view
+      </ContextMenuItem>
+      {url && (
+        <>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => window.open(url, "_blank", "noopener")}>
+            <ExternalLink className="h-3.5 w-3.5" />
+            Open in new tab
+          </ContextMenuItem>
+          <ContextMenuItem
+            onSelect={() => {
+              navigator.clipboard.writeText(url).catch((e) => console.error("Failed to copy link:", e));
+            }}
+          >
+            <Copy className="h-3.5 w-3.5" />
+            Copy link address
+          </ContextMenuItem>
+        </>
+      )}
+    </ContextMenuContent>
   );
 }
 

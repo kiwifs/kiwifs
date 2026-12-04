@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { KiwiTree } from "./KiwiTree";
 import { TooltipProvider } from "./ui/tooltip";
 import { api, type TreeEntry } from "@kw/lib/api";
+import { OpenInSplitContext } from "@kw/lib/splitView";
 
 vi.mock("./tree/KiwiTreeDialogs", () => ({ KiwiTreeDialogs: () => null }));
 vi.mock("lucide-react", async (importOriginal) => {
@@ -35,22 +36,24 @@ async function flushTimers() {
   });
 }
 
-async function renderTree(rootEntry = treeRoot, rerenderOnSelect = false) {
+async function renderTree(rootEntry = treeRoot, rerenderOnSelect = false, openInSplit: ((path: string) => void) | null = null) {
   const onSelect = vi.fn();
   function Host() {
     const [, rerender] = useReducer((n: number) => n + 1, 0);
     rerenderHost = rerender;
     return (
       <TooltipProvider>
-        <KiwiTree
-          treeRoot={rootEntry}
-          activePath={rootEntry.children?.[0]?.path ?? null}
-          onSelect={(path) => {
-            onSelect(path);
-            if (rerenderOnSelect) rerender();
-          }}
-          excludePatterns={[]}
-        />
+        <OpenInSplitContext.Provider value={openInSplit}>
+          <KiwiTree
+            treeRoot={rootEntry}
+            activePath={rootEntry.children?.[0]?.path ?? null}
+            onSelect={(path) => {
+              onSelect(path);
+              if (rerenderOnSelect) rerender();
+            }}
+            excludePatterns={[]}
+          />
+        </OpenInSplitContext.Provider>
       </TooltipProvider>
     );
   }
@@ -308,5 +311,24 @@ describe("tree context-menu rename", () => {
     expect(edit).not.toHaveBeenCalled();
     expect(document.querySelector("input")).toBeNull();
     expect(api.renameFile).not.toHaveBeenCalled();
+  });
+});
+
+describe("tree context-menu split view", () => {
+  it("offers Open in split view only where split view is available", async () => {
+    await renderTree();
+    await openMenu();
+    expect(() => item("Open in split view")).toThrow("Missing menu item");
+  });
+
+  it("opens the page in split view without also opening it in the main pane", async () => {
+    const openInSplit = vi.fn();
+    const onSelect = await renderTree(treeRoot, false, openInSplit);
+    await openMenu();
+    onSelect.mockClear();
+    await act(async () => item("Open in split view").click());
+    await flushTimers();
+    expect(openInSplit).toHaveBeenCalledExactlyOnceWith("page.md");
+    expect(onSelect).not.toHaveBeenCalled();
   });
 });

@@ -654,6 +654,17 @@
   border-bottom: 2px solid color-mix(in srgb, var(--primary) 50%, transparent);
 }
 
+/* ─── Split view ───
+   A pane is narrower than the viewport that the `sm:` and `xl:` breakpoints
+   measure, so in a split the page header and ToC follow the pane's width. */
+.kiwi-split-active > [data-panel] > div { container-type: inline-size; }
+@container (width < 48rem) {
+  .kiwi-split-active .kiwi-page-header { flex-direction: column; align-items: stretch; }
+}
+@container (width < 60rem) {
+  .kiwi-split-active .kiwi-toc-sidebar { display: none; }
+}
+
 /* ─── Mobile / responsive ─── */
 @media (max-width: 768px) {
   .kiwi-prose { padding-left: 1rem; padding-right: 1rem; }
@@ -672,6 +683,8 @@
   .kiwi-comments-section,
   .kiwi-backlinks-section,
   .kiwi-resize-handle,
+  .kiwi-split-handle,
+  .kiwi-split-secondary,
   nav, header, footer, aside { display: none !important; }
 
   /* ── Break out of the SPA viewport jail ──
@@ -691,6 +704,10 @@
     flex-shrink: 1 !important;
     flex-grow: 0 !important;
   }
+
+  /* With the flex sizing gone, a split pane's size containment would leave
+     the printed page zero pixels wide. */
+  .kiwi-split-active > [data-panel] > div { container-type: normal; }
 
   /* Convert the main app shell containers from flex to block flow
      so content streams across page breaks instead of being trapped
