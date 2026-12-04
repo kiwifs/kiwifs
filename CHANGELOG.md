@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.100](https://github.com/kiwifs/kiwifs/compare/v0.19.99...v0.19.100) (2026-12-04)
+
+
+### Bug Fixes
+
+* **api:** count renamed pages under their new path in velocity ([#618](https://github.com/kiwifs/kiwifs/issues/618)) ([34a7846](https://github.com/kiwifs/kiwifs/commit/34a784656cc7fff57fa287f1d8aa3d9f5285ca02))
+
 ## [0.19.99](https://github.com/kiwifs/kiwifs/compare/v0.19.98...v0.19.99) (2026-11-30)
 
 
