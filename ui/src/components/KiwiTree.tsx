@@ -31,6 +31,7 @@ import {
 } from "@kw/lib/treeClipboard";
 import {
   ChevronRight,
+  Columns2,
   Copy,
   File,
   FileAxis3D,
@@ -61,6 +62,7 @@ import {
   ContextMenuTrigger,
 } from "@kw/components/ui/context-menu";
 import { type TreeRevealRequest } from "@kw/lib/treeReveal";
+import { canOpenInSplit, useOpenInSplit } from "@kw/lib/splitView";
 import { createTreePageDragData } from "@kw/lib/kanbanDnd";
 import { shouldApplyTreeLoad } from "@kw/lib/treeRefresh";
 import { applyOptimisticTreeMove } from "@kw/lib/treeReorder";
@@ -960,6 +962,15 @@ function TreeNodeRenderer(props: NodeRendererProps<FlatNode>) {
   return <TreeNode {...props} {...context} />;
 }
 
+/**
+ * A menu item's click bubbles through the portal to the arborist row, which
+ * would also open the page in the main pane.
+ */
+function openInSplitOnly(e: React.MouseEvent, openInSplit: (path: string) => void, path: string) {
+  e.stopPropagation();
+  openInSplit(path);
+}
+
 function FrontmatterWarning({ path, error }: { path: string; error?: string }) {
   if (!error) return null;
   return (
@@ -1019,6 +1030,7 @@ function TreeNode({
   };
 
   const canPublish = useUIConfigStore((s) => s.features.publish);
+  const openInSplit = useOpenInSplit();
   const path = node.id;
   const isActive = activePath === path;
   const isKiwi = isKiwiConfig(node.data.name);
@@ -1185,6 +1197,12 @@ function TreeNode({
             <File className="h-3.5 w-3.5" />
             {isVirtual ? "Open" : "Open folder"}
           </ContextMenuItem>
+          {isVirtual && openInSplit && canOpenInSplit(path) && (
+            <ContextMenuItem onClick={(e) => openInSplitOnly(e, openInSplit, path)}>
+              <Columns2 className="h-3.5 w-3.5" />
+              Open in split view
+            </ContextMenuItem>
+          )}
           {canPublish && (
             <>
           <ContextMenuSeparator />
@@ -1594,6 +1612,12 @@ function TreeNode({
           <File className="h-3.5 w-3.5" />
           Open
         </ContextMenuItem>
+        {openInSplit && (
+          <ContextMenuItem onClick={(e) => openInSplitOnly(e, openInSplit, path)}>
+            <Columns2 className="h-3.5 w-3.5" />
+            Open in split view
+          </ContextMenuItem>
+        )}
         {canPublish && (
           <>
         <ContextMenuSeparator />
