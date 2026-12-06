@@ -8,6 +8,7 @@ import { BitsView } from "./BitsView";
 import { BarView } from "./BarView";
 import { CodeHighlight } from "./CodeHighlight";
 import { PlaybackControls } from "./PlaybackControls";
+import { PageScopeContext, SPLIT_PAGE_SCOPE } from "@kw/lib/pageScope";
 import { usePlayback } from "./usePlayback";
 
 const cells = (html: string) => [...html.matchAll(/data-cell="([^"]+)"/g)].map((m) => m[1]);
@@ -206,5 +207,16 @@ describe("PlaybackControls", () => {
     );
     expect(html).toContain("3/5");
     expect(html).toContain("2x");
+  });
+
+  it("hides the step deep-link button outside the main page scope", () => {
+    const mainHtml = renderToStaticMarkup(<PlaybackControls clockId="demo" />);
+    const splitHtml = renderToStaticMarkup(
+      <PageScopeContext.Provider value={SPLIT_PAGE_SCOPE}>
+        <PlaybackControls clockId="demo" />
+      </PageScopeContext.Provider>,
+    );
+    expect(mainHtml).toContain("Copy link to this step");
+    expect(splitHtml).not.toContain("Copy link to this step");
   });
 });

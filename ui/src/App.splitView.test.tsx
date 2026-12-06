@@ -6,12 +6,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SaveHandle } from "./components/KiwiEditor";
 import { DEFAULT_PAGE_SCOPE, usePageScope } from "./lib/pageScope";
 import { useOpenInSplit } from "./lib/splitView";
-import { api } from "./lib/api";
+import { api, getCurrentSpace, getSpaceEpoch, setCurrentSpace, setPrimarySpace } from "./lib/api";
 import { useUIConfigStore } from "./lib/uiConfigStore";
 
 const editorHarness = vi.hoisted(() => ({
   saveImpl: vi.fn<() => Promise<boolean>>(async () => true),
-  unmountFlush: vi.fn<(path: string, text: string) => void>(),
+  discardImpl: vi.fn<() => void>(),
+  unmountFlush: vi.fn<(path: string, text: string, space: string | null) => void>(),
 }));
 
 vi.mock("./components/KiwiPage", () => ({
@@ -89,6 +90,10 @@ vi.mock("./components/KiwiEditor", () => ({
           if (ok) dirtyRef.current = false;
           return ok;
         },
+        discard: () => {
+          editorHarness.discardImpl();
+          dirtyRef.current = false;
+        },
       };
       return () => {
         saveRef.current = null;
@@ -96,9 +101,16 @@ vi.mock("./components/KiwiEditor", () => ({
     }, [saveRef]);
 
     useEffect(() => {
+      const mountedSpace = getCurrentSpace();
+      const mountedEpoch = getSpaceEpoch();
       return () => {
-        if (flushOnUnmount && dirtyRef.current) {
-          editorHarness.unmountFlush(path, textRef.current);
+        if (
+          flushOnUnmount &&
+          dirtyRef.current &&
+          getCurrentSpace() === mountedSpace &&
+          getSpaceEpoch() === mountedEpoch
+        ) {
+          editorHarness.unmountFlush(path, textRef.current, getCurrentSpace());
           onAutoSaved?.(path);
         }
       };
@@ -139,8 +151,8 @@ class StubEventSource {
 let container: HTMLDivElement;
 let root: Root;
 
-function mockAppApis() {
-  vi.spyOn(api, "listSpaces").mockResolvedValue({ spaces: [{ name: "default" }] } as never);
+function mockAppApis(spaces: Array<{ name: string }> = [{ name: "default" }]) {
+  vi.spyOn(api, "listSpaces").mockResolvedValue({ spaces } as never);
   vi.spyOn(api, "tree").mockResolvedValue({
     name: "root",
     path: "",
@@ -183,9 +195,9 @@ function setInputValue(input: HTMLInputElement, value: string) {
   input.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-async function renderAt(url: string) {
+async function renderAt(url: string, spaces?: Array<{ name: string }>) {
   history.replaceState(null, "", "/");
-  mockAppApis();
+  mockAppApis(spaces);
   await useUIConfigStore.getState().load();
   await act(async () => {
     root.render(<App />);
@@ -211,8 +223,11 @@ beforeEach(() => {
   }
   localStorage.clear();
   sessionStorage.clear();
+  setPrimarySpace(null);
+  setCurrentSpace(null);
   editorHarness.saveImpl.mockReset();
   editorHarness.saveImpl.mockResolvedValue(true);
+  editorHarness.discardImpl.mockReset();
   editorHarness.unmountFlush.mockReset();
   useUIConfigStore.setState({ themeLocked: false, loaded: false });
   container = document.createElement("div");
@@ -317,7 +332,7 @@ describe("App split view integration", () => {
     await act(async () => pressChord("g"));
     await flush();
     expect(container.querySelector('[data-testid="mock-graph"]')).not.toBeNull();
-    expect(editorHarness.unmountFlush).toHaveBeenCalledWith("notes/other.md", "draft-4");
+    expect(editorHarness.unmountFlush).toHaveBeenCalledWith("notes/other.md", "draft-4", null);
   });
 
   it("updates or closes the secondary pane when the main page is moved or deleted", async () => {
@@ -338,5 +353,70 @@ describe("App split view integration", () => {
     await act(async () => deleteBtn.click());
     await flush();
     expect(container.querySelector('[aria-label="Split view"]')).toBeNull();
+  });
+
+  it("discards unsaved split edits when deleting or moving the same page in the main pane", async () => {
+    const writeSpy = vi.spyOn(api, "writeFile").mockResolvedValue({ path: "", etag: "" });
+    await renderAt("/page/notes/alpha.md");
+
+    const openAndEditSplit = async (value: string) => {
+      if (!container.querySelector('[aria-label="Split view"]')) {
+        await act(async () => pressChord("\\"));
+        await flush();
+      }
+      const editBtn = container.querySelector('[data-testid="page-split"] [data-action="edit"]') as HTMLButtonElement;
+      await act(async () => editBtn.click());
+      await flush();
+      const input = container.querySelector('input[aria-label^="Editor for "]') as HTMLInputElement;
+      await act(async () => setInputValue(input, value));
+      await flush();
+    };
+
+    // Moving in the main pane discards pending split edits so the old path is not recreated.
+    await openAndEditSplit("unsaved before move");
+    const moveBtn = container.querySelector('[data-testid="page-main"] [data-action="move"]') as HTMLButtonElement;
+    await act(async () => moveBtn.click());
+    await flush();
+    expect(editorHarness.discardImpl).toHaveBeenCalledTimes(1);
+    expect(editorHarness.unmountFlush).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[data-testid="page-split"]')?.getAttribute("data-path")).toBe("notes/renamed.md");
+
+    // Deleting in the main pane discards pending split edits so the deleted page is not recreated.
+    await openAndEditSplit("unsaved before delete");
+    const deleteBtn = container.querySelector('[data-testid="page-main"] [data-action="delete"]') as HTMLButtonElement;
+    await act(async () => deleteBtn.click());
+    await flush();
+    expect(editorHarness.discardImpl).toHaveBeenCalledTimes(2);
+    expect(editorHarness.unmountFlush).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
+    expect(container.querySelector('[aria-label="Split view"]')).toBeNull();
+  });
+
+  it("does not flush unsaved split edits into the new space when switching spaces", async () => {
+    const writeSpy = vi.spyOn(api, "writeFile").mockResolvedValue({ path: "", etag: "" });
+    await renderAt("/page/notes/alpha.md", [{ name: "default" }, { name: "other" }]);
+
+    // Open split view and make an unsaved edit in the primary space.
+    await act(async () => pressChord("\\"));
+    await flush();
+    const editBtn = container.querySelector('[data-testid="page-split"] [data-action="edit"]') as HTMLButtonElement;
+    await act(async () => editBtn.click());
+    await flush();
+    const input = container.querySelector('input[aria-label^="Editor for "]') as HTMLInputElement;
+    await act(async () => setInputValue(input, "unsaved in default space"));
+    await flush();
+
+    // Switch to another space via browser history navigation (popstate).
+    await act(async () => {
+      history.replaceState(null, "", "/s/other/page/notes/alpha.md");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await flush();
+
+    expect(getCurrentSpace()).toBe("other");
+    expect(container.querySelector('[aria-label="Split view"]')).toBeNull();
+    expect(editorHarness.unmountFlush).not.toHaveBeenCalled();
+    expect(writeSpy).not.toHaveBeenCalled();
   });
 });

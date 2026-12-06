@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@kw/components/ui/button";
 import { Check, ChevronLeft, ChevronRight, Download, Link, Pause, Play, RotateCcw } from "lucide-react";
+import { DEFAULT_PAGE_SCOPE, usePageScope } from "@kw/lib/pageScope";
 import type { PlaybackControlsBinding } from "./usePlayback";
 import { clockStepLink } from "./playbackClock";
 import { downloadSnapshot } from "./snapshot";
@@ -37,6 +38,7 @@ interface Props {
 const noop = () => {};
 
 export function PlaybackControls({ pb, ...props }: Props) {
+  const scope = usePageScope();
   const [copied, setCopied] = useState(false);
   const [snapshotNote, setSnapshotNote] = useState<string | null>(null);
   const noteTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -122,10 +124,10 @@ export function PlaybackControls({ pb, ...props }: Props) {
         </span>
 
         {/* Deep link to the step the reader is looking at */}
-        {clockId && (
+        {clockId && scope === DEFAULT_PAGE_SCOPE && (
           <button
             onClick={() => {
-              const url = clockStepLink(clockId);
+              const url = clockStepLink(clockId, scope);
               if (!url) return;
               navigator.clipboard?.writeText(url).then(
                 () => {

@@ -15,7 +15,7 @@ import { allFences } from "@kw/fences";
 import { Plugin, PluginKey } from "prosemirror-state";
 import { Decoration, DecorationSet } from "prosemirror-view";
 import matter from "gray-matter";
-import { api, type TreeEntry } from "@kw/lib/api";
+import { api, getCurrentSpace, getSpaceEpoch, type TreeEntry } from "@kw/lib/api";
 import { resolveRawUrl } from "@kw/lib/rawUrl";
 import { Button } from "@kw/components/ui/button";
 import { Input } from "@kw/components/ui/input";
@@ -180,6 +180,8 @@ export type SaveHandle = {
   save: () => Promise<void>;
   /** Persist unsaved edits without closing; resolves false if saving failed or a conflict is open. */
   saveIfDirty?: () => Promise<boolean>;
+  /** Drop pending edits and suppress any unmount flush (e.g. after delete or move). */
+  discard?: () => void;
   toggleMode?: () => void;
 };
 
@@ -221,15 +223,16 @@ export function KiwiEditor({ path, tree, onClose, onSaved, onAutoSaved, onNaviga
 
   useEffect(() => {
     let cancelled = false;
+    const spaceEpoch = getSpaceEpoch();
     api
       .readFile(path)
       .then((r) => {
-        if (cancelled) return;
+        if (cancelled || getSpaceEpoch() !== spaceEpoch) return;
         etagRef.current = r.etag;
         setInitialMd(r.content || "");
       })
       .catch((e) => {
-        if (!cancelled) setError(String(e));
+        if (!cancelled && getSpaceEpoch() === spaceEpoch) setError(String(e));
       });
     return () => {
       cancelled = true;
@@ -321,6 +324,11 @@ function ExcalidrawEditorInner({
   const currentMdRef = useRef(currentMd);
   currentMdRef.current = currentMd;
   const savedMdRef = useRef(initialMd);
+  const saveLifecycleRef = useRef<{ latestEtag?: string | null; space: string | null; spaceEpoch: number } | null>(null);
+  const saveInFlightRef = useRef<Promise<boolean> | null>(null);
+  const inFlightMdRef = useRef<string | null>(null);
+  const discardedRef = useRef(false);
+  const saveErrorRef = useRef(false);
   const flushOnUnmountRef = useRef(Boolean(flushOnUnmount));
   flushOnUnmountRef.current = Boolean(flushOnUnmount);
   const onAutoSavedRef = useRef(onAutoSaved);
@@ -338,26 +346,61 @@ function ExcalidrawEditorInner({
 
   const onSaveRef = useRef<(opts?: { close?: boolean }) => Promise<boolean>>(async () => false);
   onSaveRef.current = async (opts) => {
-    setSaving(true);
-    setSaveStatus("saving");
-    setError(null);
-    try {
-      const md = currentMdRef.current;
-      const res = await api.writeFile(path, md, etagRef.current || undefined);
-      etagRef.current = res.etag ? `"${res.etag}"` : null;
-      savedMdRef.current = md;
-      setSaveStatus("saved");
-      if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
-      savedFlashTimer.current = window.setTimeout(() => setSaveStatus("clean"), 2000);
-      if (opts?.close) onSaved(path);
-      return true;
-    } catch (e) {
-      setSaveStatus("error");
-      setError(String(e));
-      return false;
-    } finally {
-      setSaving(false);
+    const lifecycle = saveLifecycleRef.current;
+    if (!lifecycle || discardedRef.current) return false;
+    const isCurrent = () => saveLifecycleRef.current === lifecycle;
+    const sameSpace = () => getCurrentSpace() === lifecycle.space && getSpaceEpoch() === lifecycle.spaceEpoch;
+    if (!sameSpace()) return false;
+
+    const savePromise = saveInFlightRef.current ?? (async () => {
+      setSaving(true);
+      setSaveStatus("saving");
+      setError(null);
+      try {
+        const md = currentMdRef.current;
+        if (!isCurrent() || discardedRef.current || !sameSpace()) return false;
+        inFlightMdRef.current = md;
+        const res = await api.writeFile(path, md, etagRef.current || undefined);
+        lifecycle.latestEtag = res.etag ? `"${res.etag}"` : null;
+        if (!isCurrent()) return false;
+        etagRef.current = lifecycle.latestEtag;
+        savedMdRef.current = md;
+        if (currentMdRef.current === md) {
+          setSaveStatus("saved");
+          if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
+          savedFlashTimer.current = window.setTimeout(() => {
+            if (isCurrent()) setSaveStatus("clean");
+          }, 2000);
+        } else {
+          setSaveStatus("dirty");
+        }
+        return true;
+      } catch (e) {
+        if (isCurrent()) {
+          saveErrorRef.current = true;
+          setSaveStatus("error");
+          setError(String(e));
+        }
+        return false;
+      } finally {
+        if (isCurrent()) {
+          setSaving(false);
+          saveInFlightRef.current = null;
+          inFlightMdRef.current = null;
+        }
+      }
+    })();
+
+    saveInFlightRef.current = savePromise;
+    const ok = await savePromise;
+    if (!isCurrent()) return false;
+    if (ok && opts?.close) {
+      if (currentMdRef.current !== savedMdRef.current) {
+        return onSaveRef.current(opts);
+      }
+      onSaved(path);
     }
+    return ok;
   };
 
   const markChanged = useCallback((nextMd: string) => {
@@ -373,30 +416,79 @@ function ExcalidrawEditorInner({
         await onSaveRef.current({ close: true });
       },
       saveIfDirty: async () => {
+        if (saveInFlightRef.current) {
+          const ok = await saveInFlightRef.current;
+          if (!ok) return false;
+        }
         if (currentMdRef.current === savedMdRef.current) return true;
         return onSaveRef.current();
+      },
+      discard: () => {
+        discardedRef.current = true;
+        savedMdRef.current = currentMdRef.current;
+        inFlightMdRef.current = null;
+        if (savedFlashTimer.current) {
+          window.clearTimeout(savedFlashTimer.current);
+          savedFlashTimer.current = null;
+        }
       },
     };
     return () => { saveRef.current = null; };
   }, [saveRef]);
 
   useEffect(() => {
+    const space = getCurrentSpace();
+    const spaceEpoch = getSpaceEpoch();
+    const sameSpace = () => getCurrentSpace() === space && getSpaceEpoch() === spaceEpoch;
+    const lifecycle: { latestEtag?: string | null; space: string | null; spaceEpoch: number } = {
+      space,
+      spaceEpoch,
+    };
+    saveLifecycleRef.current = lifecycle;
+    discardedRef.current = false;
+    saveErrorRef.current = false;
+    currentMdRef.current = initialMd;
+    savedMdRef.current = initialMd;
+    inFlightMdRef.current = null;
+    setCurrentMd(initialMd);
+    setSaveStatus("clean");
+    setSaving(false);
     return () => {
+      const pendingMd = currentMdRef.current;
+      const inFlight = saveInFlightRef.current;
+      const inFlightMd = inFlightMdRef.current;
+      const shouldFlush =
+        flushOnUnmountRef.current &&
+        !discardedRef.current &&
+        !saveErrorRef.current &&
+        sameSpace() &&
+        pendingMd !== savedMdRef.current &&
+        pendingMd !== inFlightMd;
+      const pendingEtag = etagRef.current || undefined;
+      const notify = onAutoSavedRef.current;
+
+      saveLifecycleRef.current = null;
+      saveInFlightRef.current = null;
+      inFlightMdRef.current = null;
       if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
-      if (flushOnUnmountRef.current && currentMdRef.current !== savedMdRef.current) {
-        const md = currentMdRef.current;
-        const notify = onAutoSavedRef.current;
-        void api
-          .writeFile(path, md, etagRef.current || undefined)
-          .then((res) => {
-            etagRef.current = res.etag ? `"${res.etag}"` : null;
-            savedMdRef.current = md;
-            notify?.(path);
-          })
-          .catch(() => {});
+      savedFlashTimer.current = null;
+
+      if (shouldFlush) {
+        const flush = async () => {
+          if (inFlight) {
+            await inFlight;
+          }
+          if (discardedRef.current || !sameSpace()) return;
+          const flushEtag = lifecycle.latestEtag !== undefined ? lifecycle.latestEtag : pendingEtag;
+          const res = await api.writeFile(path, pendingMd, flushEtag || undefined);
+          etagRef.current = res.etag ? `"${res.etag}"` : null;
+          savedMdRef.current = pendingMd;
+          if (sameSpace()) notify?.(path);
+        };
+        void flush().catch(() => {});
       }
     };
-  }, [path, etagRef]);
+  }, [path, initialMd, setSaving, etagRef]);
 
   return (
     <div className="flex flex-col h-full">
@@ -492,9 +584,11 @@ function EditorInner({
   const editRevisionRef = useRef(0);
   const savedRevisionRef = useRef(0);
   // The component can load another document without remounting.
-  const saveLifecycleRef = useRef<{ latestEtag?: string | null } | null>(null);
+  const saveLifecycleRef = useRef<{ latestEtag?: string | null; space: string | null; spaceEpoch: number } | null>(null);
   const saveInFlightRef = useRef<Promise<boolean> | null>(null);
   const inFlightRevisionRef = useRef(0);
+  const discardedRef = useRef(false);
+  const saveErrorRef = useRef(false);
   const editorModeRef = useRef(editorMode);
   editorModeRef.current = editorMode;
   const sourceTextRef = useRef(sourceText);
@@ -559,8 +653,16 @@ function EditorInner({
   }, [slashCommandWarnings]);
 
   useEffect(() => {
-    const lifecycle: { latestEtag?: string | null } = {};
+    const space = getCurrentSpace();
+    const spaceEpoch = getSpaceEpoch();
+    const sameSpace = () => getCurrentSpace() === space && getSpaceEpoch() === spaceEpoch;
+    const lifecycle: { latestEtag?: string | null; space: string | null; spaceEpoch: number } = {
+      space,
+      spaceEpoch,
+    };
     saveLifecycleRef.current = lifecycle;
+    discardedRef.current = false;
+    saveErrorRef.current = false;
     syncedMdRef.current = initialMd;
     editRevisionRef.current = 0;
     savedRevisionRef.current = 0;
@@ -577,6 +679,9 @@ function EditorInner({
       const committedRevision = Math.max(savedRevisionRef.current, inFlightRevisionRef.current);
       const shouldFlush =
         flushOnUnmountRef.current &&
+        !discardedRef.current &&
+        !saveErrorRef.current &&
+        sameSpace() &&
         editRevisionRef.current > committedRevision &&
         !diskChangeRef.current;
       const inFlight = saveInFlightRef.current;
@@ -602,6 +707,7 @@ function EditorInner({
           if (inFlight) {
             await inFlight;
           }
+          if (discardedRef.current || !sameSpace()) return;
           let md: string;
           if (mode !== "visual") {
             md = pendingSource;
@@ -613,9 +719,10 @@ function EditorInner({
                 : (await visualSaveBody(visualEd, { original: pendingVisualSource.body, baseline: pendingBaseline })).body;
             md = joinVisualSource(pendingVisualSource, pendingFm, body).markdown;
           }
+          if (discardedRef.current || !sameSpace()) return;
           const flushEtag = lifecycle.latestEtag !== undefined ? lifecycle.latestEtag : pendingEtag;
           await api.writeFile(path, md, flushEtag || undefined);
-          notify?.(path);
+          if (sameSpace()) notify?.(path);
         };
         void flush().catch(() => {});
       }
@@ -755,10 +862,10 @@ function EditorInner({
   const scheduleAutoSave = useCallback(() => {
     const lifecycle = saveLifecycleRef.current;
     // Saving now would overwrite a change the user has not seen yet.
-    if (!lifecycle || diskChangeRef.current) return;
+    if (!lifecycle || diskChangeRef.current || discardedRef.current) return;
     if (autoSaveTimer.current) window.clearTimeout(autoSaveTimer.current);
     autoSaveTimer.current = window.setTimeout(() => {
-      if (saveLifecycleRef.current !== lifecycle) return;
+      if (saveLifecycleRef.current !== lifecycle || discardedRef.current) return;
       autoSaveTimer.current = null;
       if (diskChangeRef.current) return;
       void onSaveRef.current();
@@ -766,8 +873,10 @@ function EditorInner({
   }, []);
   onSaveRef.current = async (opts) => {
     const lifecycle = saveLifecycleRef.current;
-    if (!lifecycle || (editorMode === "visual" && !editor)) return false;
+    if (!lifecycle || discardedRef.current || (editorMode === "visual" && !editor)) return false;
     const isCurrent = () => saveLifecycleRef.current === lifecycle;
+    const sameSpace = () => getCurrentSpace() === lifecycle.space && getSpaceEpoch() === lifecycle.spaceEpoch;
+    if (!sameSpace()) return false;
 
     const savePromise = saveInFlightRef.current ?? (async () => {
       const revision = editRevisionRef.current;
@@ -787,7 +896,7 @@ function EditorInner({
           visual = await visualMarkdown();
           md = visual.markdown;
         }
-        if (!isCurrent()) return false;
+        if (!isCurrent() || discardedRef.current || !sameSpace()) return false;
         inFlightRevisionRef.current = revision;
         const res = await api.writeFile(path, md, etagRef.current || undefined);
         lifecycle.latestEtag = res.etag ? `"${res.etag}"` : null;
@@ -828,6 +937,7 @@ function EditorInner({
               },
             );
           } else {
+            saveErrorRef.current = true;
             setSaveStatus("error");
             setError(String(e));
           }
@@ -837,6 +947,7 @@ function EditorInner({
         if (isCurrent()) {
           setSaving(false);
           saveInFlightRef.current = null;
+          inFlightRevisionRef.current = 0;
         }
       }
     })();
@@ -954,6 +1065,19 @@ function EditorInner({
         if (editRevisionRef.current === savedRevisionRef.current) return true;
         if (diskChangeRef.current) return false;
         return onSaveRef.current();
+      },
+      discard: () => {
+        discardedRef.current = true;
+        savedRevisionRef.current = editRevisionRef.current;
+        inFlightRevisionRef.current = 0;
+        if (autoSaveTimer.current) {
+          window.clearTimeout(autoSaveTimer.current);
+          autoSaveTimer.current = null;
+        }
+        if (savedFlashTimer.current) {
+          window.clearTimeout(savedFlashTimer.current);
+          savedFlashTimer.current = null;
+        }
       },
       toggleMode: () =>
         requestModeSwitch(editorModeRef.current === "visual" ? "source" : "visual"),

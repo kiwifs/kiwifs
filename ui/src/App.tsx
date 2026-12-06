@@ -1219,7 +1219,10 @@ const handleSpaceSwitch = useCallback(() => {
                     onTogglePin={() => togglePin(activePath)}
                     isPinned={isPinned(activePath)}
                     onDeleted={() => {
-                      if (split.pane?.path === activePath) split.close();
+                      if (split.pane?.path === activePath) {
+                        splitEditorRef.current?.discard?.();
+                        split.close();
+                      }
                       setActivePath(null);
                       setRefreshKey((k) => k + 1);
                     }}
@@ -1229,6 +1232,7 @@ const handleSpaceSwitch = useCallback(() => {
                     }}
                     onMoved={(p) => {
                       if (split.pane?.path === activePath) {
+                        splitEditorRef.current?.discard?.();
                         if (canOpenInSplit(p)) split.navigate(p);
                         else split.close();
                       }
