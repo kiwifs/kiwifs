@@ -80,8 +80,31 @@ func SplitSections(body []byte) []Section {
 	lines := strings.Split(string(body), "\n")
 	var sections []Section
 	var current *Section
+	inFence := false
+	var fenceMarker string
 
 	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if !inFence {
+			if isOpeningFence(trimmed) {
+				inFence = true
+				fenceMarker = extractFenceMarker(trimmed)
+				if current != nil {
+					current.Content += line + "\n"
+				}
+				continue
+			}
+		} else {
+			if isClosingFence(trimmed, fenceMarker) {
+				inFence = false
+				fenceMarker = ""
+			}
+			if current != nil {
+				current.Content += line + "\n"
+			}
+			continue
+		}
+
 		level := headingLevel(line)
 		if level > 0 {
 			if current != nil {
@@ -122,7 +145,7 @@ func headingLevel(line string) int {
 			break
 		}
 	}
-	if level > 0 && level < len(trimmed) && trimmed[level] == ' ' {
+	if level >= 1 && level <= 6 && level < len(trimmed) && trimmed[level] == ' ' {
 		return level
 	}
 	return 0
