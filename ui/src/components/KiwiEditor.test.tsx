@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KiwiEditor } from "./KiwiEditor";
+import { KiwiEditor, type SaveHandle } from "./KiwiEditor";
 
 const harness = vi.hoisted(() => ({
   editor: {
@@ -97,12 +97,28 @@ let container: HTMLDivElement;
 let root: Root;
 let unmounted: boolean;
 let onSaved: ReturnType<typeof vi.fn<(path: string) => void>>;
-let saveRef: { current: { save: () => Promise<void> } | null };
+let saveRef: { current: SaveHandle | null };
 
-async function mount(content = "", path = "note.md", etag = '\"initial\"', onNavigate?: (path: string) => void) {
+async function mount(
+  content = "",
+  path = "note.md",
+  etag = '\"initial\"',
+  onNavigate?: (path: string) => void,
+  opts?: { flushOnUnmount?: boolean; onAutoSaved?: (path: string) => void },
+) {
   harness.readFile.mockResolvedValue({ content, etag });
   await act(async () => {
-    root.render(<KiwiEditor path={path} onClose={() => {}} onSaved={onSaved} saveRef={saveRef} onNavigate={onNavigate} />);
+    root.render(
+      <KiwiEditor
+        path={path}
+        onClose={() => {}}
+        onSaved={onSaved}
+        onAutoSaved={opts?.onAutoSaved}
+        saveRef={saveRef}
+        onNavigate={onNavigate}
+        flushOnUnmount={opts?.flushOnUnmount}
+      />,
+    );
   });
 }
 
@@ -620,5 +636,48 @@ describe("changes made outside the editor", () => {
     await click("Keep mine");
     await advance();
     expect(harness.writeFile).toHaveBeenCalledWith("note.md", "Body\n", undefined);
+  });
+
+  it("saves dirty edits before unmount when flushOnUnmount is enabled", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Edited before close\n");
+    expect(harness.writeFile).not.toHaveBeenCalled();
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Edited before close\n", '"v1"');
+    expect(onAutoSaved).toHaveBeenCalledWith("side.md");
+  });
+
+  it("saves dirty visual edits on unmount when flushOnUnmount is enabled", async () => {
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    await editVisual("Visual edit");
+    expect(harness.writeFile).not.toHaveBeenCalled();
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Visual edit\n", '"v1"');
+  });
+
+  it("saveIfDirty writes once and avoids a duplicate write on subsequent unmount", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    await input("Markdown source editor", "Saved first\n");
+
+    let ok = false;
+    await act(async () => {
+      ok = (await saveRef.current?.saveIfDirty?.()) ?? false;
+    });
+    expect(ok).toBe(true);
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Saved first\n", '"v1"');
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
   });
 });

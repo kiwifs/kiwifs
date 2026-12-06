@@ -176,8 +176,10 @@ const bareEtag = (etag: string | null | undefined) => (etag ?? "").replace(/^W\/
 
 const isConflict = (e: unknown) => (e as { status?: unknown } | null)?.status === 409;
 
-type SaveHandle = {
+export type SaveHandle = {
   save: () => Promise<void>;
+  /** Persist unsaved edits without closing; resolves false if saving failed or a conflict is open. */
+  saveIfDirty?: () => Promise<boolean>;
   toggleMode?: () => void;
 };
 
@@ -186,15 +188,17 @@ type Props = {
   tree?: import("@kw/lib/api").TreeEntry | null;
   onClose: () => void;
   onSaved: (path: string) => void;
+  onAutoSaved?: (path: string) => void;
   onNavigate?: (path: string) => void;
   saveRef?: React.MutableRefObject<SaveHandle | null>;
+  flushOnUnmount?: boolean;
   editorModePref?: "editor" | "source" | "live";
   onEditorModeChange?: (mode: EditorMode) => void;
   vimPref?: boolean;
   onVimChange?: (on: boolean) => void;
 };
 
-export function KiwiEditor({ path, tree, onClose, onSaved, onNavigate, saveRef, editorModePref, onEditorModeChange, vimPref, onVimChange }: Props) {
+export function KiwiEditor({ path, tree, onClose, onSaved, onAutoSaved, onNavigate, saveRef, flushOnUnmount, editorModePref, onEditorModeChange, vimPref, onVimChange }: Props) {
   const [initialMd, setInitialMd] = useState<string | null>(null);
   const etagRef = useRef<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -254,8 +258,10 @@ export function KiwiEditor({ path, tree, onClose, onSaved, onNavigate, saveRef, 
         setError={setError}
         onClose={onClose}
         onSaved={onSaved}
+        onAutoSaved={onAutoSaved}
         onNavigate={onNavigate}
         saveRef={saveRef}
+        flushOnUnmount={flushOnUnmount}
       />
     );
   }
@@ -272,8 +278,10 @@ export function KiwiEditor({ path, tree, onClose, onSaved, onNavigate, saveRef, 
       setError={setError}
       onClose={onClose}
       onSaved={onSaved}
+      onAutoSaved={onAutoSaved}
       onNavigate={onNavigate}
       saveRef={saveRef}
+      flushOnUnmount={flushOnUnmount}
       editorModePref={editorModePref}
       onEditorModeChange={onEditorModeChange}
       vimPref={vimPref}
@@ -291,8 +299,10 @@ function ExcalidrawEditorInner({
   setError,
   onClose,
   onSaved,
+  onAutoSaved,
   onNavigate,
   saveRef,
+  flushOnUnmount,
 }: {
   path: string;
   initialMd: string;
@@ -302,10 +312,19 @@ function ExcalidrawEditorInner({
   setError: (v: string | null) => void;
   onClose: () => void;
   onSaved: (p: string) => void;
+  onAutoSaved?: (p: string) => void;
   onNavigate?: (path: string) => void;
   saveRef?: React.MutableRefObject<SaveHandle | null>;
+  flushOnUnmount?: boolean;
 }) {
   const [currentMd, setCurrentMd] = useState(initialMd);
+  const currentMdRef = useRef(currentMd);
+  currentMdRef.current = currentMd;
+  const savedMdRef = useRef(initialMd);
+  const flushOnUnmountRef = useRef(Boolean(flushOnUnmount));
+  flushOnUnmountRef.current = Boolean(flushOnUnmount);
+  const onAutoSavedRef = useRef(onAutoSaved);
+  onAutoSavedRef.current = onAutoSaved;
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("clean");
   const savedFlashTimer = useRef<number | null>(null);
 
@@ -317,21 +336,25 @@ function ExcalidrawEditorInner({
     return null;
   }, [initialMd]);
 
-  const onSaveRef = useRef<(opts?: { close?: boolean }) => Promise<void>>(async () => {});
+  const onSaveRef = useRef<(opts?: { close?: boolean }) => Promise<boolean>>(async () => false);
   onSaveRef.current = async (opts) => {
     setSaving(true);
     setSaveStatus("saving");
     setError(null);
     try {
-      const res = await api.writeFile(path, currentMd, etagRef.current || undefined);
+      const md = currentMdRef.current;
+      const res = await api.writeFile(path, md, etagRef.current || undefined);
       etagRef.current = res.etag ? `"${res.etag}"` : null;
+      savedMdRef.current = md;
       setSaveStatus("saved");
       if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
       savedFlashTimer.current = window.setTimeout(() => setSaveStatus("clean"), 2000);
       if (opts?.close) onSaved(path);
+      return true;
     } catch (e) {
       setSaveStatus("error");
       setError(String(e));
+      return false;
     } finally {
       setSaving(false);
     }
@@ -339,20 +362,41 @@ function ExcalidrawEditorInner({
 
   const markChanged = useCallback((nextMd: string) => {
     setCurrentMd(nextMd);
-    setSaveStatus(nextMd === initialMd ? "clean" : "dirty");
-  }, [initialMd]);
+    currentMdRef.current = nextMd;
+    setSaveStatus(nextMd === savedMdRef.current ? "clean" : "dirty");
+  }, []);
 
   useEffect(() => {
     if (!saveRef) return;
-    saveRef.current = { save: () => onSaveRef.current({ close: true }) };
+    saveRef.current = {
+      save: async () => {
+        await onSaveRef.current({ close: true });
+      },
+      saveIfDirty: async () => {
+        if (currentMdRef.current === savedMdRef.current) return true;
+        return onSaveRef.current();
+      },
+    };
     return () => { saveRef.current = null; };
   }, [saveRef]);
 
   useEffect(() => {
     return () => {
       if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
+      if (flushOnUnmountRef.current && currentMdRef.current !== savedMdRef.current) {
+        const md = currentMdRef.current;
+        const notify = onAutoSavedRef.current;
+        void api
+          .writeFile(path, md, etagRef.current || undefined)
+          .then((res) => {
+            etagRef.current = res.etag ? `"${res.etag}"` : null;
+            savedMdRef.current = md;
+            notify?.(path);
+          })
+          .catch(() => {});
+      }
     };
-  }, []);
+  }, [path, etagRef]);
 
   return (
     <div className="flex flex-col h-full">
@@ -413,8 +457,10 @@ function EditorInner({
   setError,
   onClose,
   onSaved,
+  onAutoSaved,
   onNavigate,
   saveRef,
+  flushOnUnmount,
   editorModePref,
   onEditorModeChange,
   vimPref,
@@ -430,8 +476,10 @@ function EditorInner({
   setError: (v: string | null) => void;
   onClose: () => void;
   onSaved: (p: string) => void;
+  onAutoSaved?: (p: string) => void;
   onNavigate?: (path: string) => void;
   saveRef?: React.MutableRefObject<SaveHandle | null>;
+  flushOnUnmount?: boolean;
   editorModePref?: "editor" | "source" | "live";
   onEditorModeChange?: (mode: EditorMode) => void;
   vimPref?: boolean;
@@ -444,12 +492,21 @@ function EditorInner({
   const editRevisionRef = useRef(0);
   const savedRevisionRef = useRef(0);
   // The component can load another document without remounting.
-  const saveLifecycleRef = useRef<object | null>(null);
+  const saveLifecycleRef = useRef<{ latestEtag?: string | null } | null>(null);
   const saveInFlightRef = useRef<Promise<boolean> | null>(null);
+  const inFlightRevisionRef = useRef(0);
   const editorModeRef = useRef(editorMode);
   editorModeRef.current = editorMode;
+  const sourceTextRef = useRef(sourceText);
+  sourceTextRef.current = sourceText;
+  const flushOnUnmountRef = useRef(Boolean(flushOnUnmount));
+  flushOnUnmountRef.current = Boolean(flushOnUnmount);
+  const onAutoSavedRef = useRef(onAutoSaved);
+  onAutoSavedRef.current = onAutoSaved;
 
   const [ready, setReady] = useState(false);
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("clean");
   const autoSaveTimer = useRef<number | null>(null);
   const savedFlashTimer = useRef<number | null>(null);
@@ -469,6 +526,8 @@ function EditorInner({
 
   const initialVisualSource = useMemo(() => splitVisualSource(initialMd), [initialMd]);
   const [fmText, setFmText] = useState<string>(initialVisualSource.fmText);
+  const fmTextRef = useRef(fmText);
+  fmTextRef.current = fmText;
   // What Visual mode loaded, as state so a new value reloads the editor.
   const [visualSource, setVisualSource] = useState<VisualSource>(initialVisualSource);
   // The same, advanced past each save without reloading the editor, plus the
@@ -500,11 +559,12 @@ function EditorInner({
   }, [slashCommandWarnings]);
 
   useEffect(() => {
-    const lifecycle = {};
+    const lifecycle: { latestEtag?: string | null } = {};
     saveLifecycleRef.current = lifecycle;
     syncedMdRef.current = initialMd;
     editRevisionRef.current = 0;
     savedRevisionRef.current = 0;
+    inFlightRevisionRef.current = 0;
     setSourceText(initialMd);
     setEditorMode(loadEditorModePreference());
     setFmText(initialVisualSource.fmText);
@@ -514,14 +574,53 @@ function EditorInner({
     setVisualParseError(null);
     setDiskChange(null);
     return () => {
+      const committedRevision = Math.max(savedRevisionRef.current, inFlightRevisionRef.current);
+      const shouldFlush =
+        flushOnUnmountRef.current &&
+        editRevisionRef.current > committedRevision &&
+        !diskChangeRef.current;
+      const inFlight = saveInFlightRef.current;
+      const mode = editorModeRef.current;
+      const pendingSource = sourceTextRef.current;
+      const visualEd = editorInstanceRef.current;
+      const visualReady = readyRef.current;
+      const pendingFm = fmTextRef.current;
+      const pendingVisualSource = visualSourceRef.current;
+      const pendingBaseline = baselineRef.current;
+      const pendingEtag = etagRef.current || undefined;
+      const notify = onAutoSavedRef.current;
+
       saveLifecycleRef.current = null;
       saveInFlightRef.current = null;
       if (autoSaveTimer.current) window.clearTimeout(autoSaveTimer.current);
       if (savedFlashTimer.current) window.clearTimeout(savedFlashTimer.current);
       autoSaveTimer.current = null;
       savedFlashTimer.current = null;
+
+      if (shouldFlush) {
+        const flush = async () => {
+          if (inFlight) {
+            await inFlight;
+          }
+          let md: string;
+          if (mode !== "visual") {
+            md = pendingSource;
+          } else {
+            if (!visualEd || !visualReady) return;
+            const body =
+              pendingBaseline === null
+                ? await visualEd.blocksToMarkdownLossy(visualEd.document)
+                : (await visualSaveBody(visualEd, { original: pendingVisualSource.body, baseline: pendingBaseline })).body;
+            md = joinVisualSource(pendingVisualSource, pendingFm, body).markdown;
+          }
+          const flushEtag = lifecycle.latestEtag !== undefined ? lifecycle.latestEtag : pendingEtag;
+          await api.writeFile(path, md, flushEtag || undefined);
+          notify?.(path);
+        };
+        void flush().catch(() => {});
+      }
     };
-  }, [path, initialMd, initialVisualSource, setSaving]);
+  }, [path, initialMd, initialVisualSource, setSaving, etagRef]);
 
   useEffect(() => {
     if (!editorModePref) return;
@@ -594,6 +693,8 @@ function EditorInner({
     [uploadVisualFile],
   );
   const editor = useCreateBlockNote(editorOptions);
+  const editorInstanceRef = useRef(editor);
+  editorInstanceRef.current = editor;
 
   useEffect(() => {
     if (!editor || !ready) return;
@@ -687,9 +788,11 @@ function EditorInner({
           md = visual.markdown;
         }
         if (!isCurrent()) return false;
+        inFlightRevisionRef.current = revision;
         const res = await api.writeFile(path, md, etagRef.current || undefined);
+        lifecycle.latestEtag = res.etag ? `"${res.etag}"` : null;
         if (!isCurrent()) return false;
-        etagRef.current = res.etag ? `"${res.etag}"` : null;
+        etagRef.current = lifecycle.latestEtag;
         if (visual) {
           // The file now holds `md`; later saves merge onto it.
           visualSourceRef.current = visual.source;
@@ -842,6 +945,15 @@ function EditorInner({
     saveRef.current = {
       save: async () => {
         await onSaveRef.current({ close: true });
+      },
+      saveIfDirty: async () => {
+        if (saveInFlightRef.current) {
+          const ok = await saveInFlightRef.current;
+          if (!ok) return false;
+        }
+        if (editRevisionRef.current === savedRevisionRef.current) return true;
+        if (diskChangeRef.current) return false;
+        return onSaveRef.current();
       },
       toggleMode: () =>
         requestModeSwitch(editorModeRef.current === "visual" ? "source" : "visual"),
