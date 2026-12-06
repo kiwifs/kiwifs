@@ -13,6 +13,7 @@ export type OverlayState = {
   timelineOpen: boolean;
   calendarOpen?: boolean;
   kanbanOpen: boolean;
+  themeEditorOpen?: boolean;
 };
 
 export type OverlayDismissTarget =
@@ -28,7 +29,8 @@ export type OverlayDismissTarget =
   | "whiteboard"
   | "timeline"
   | "calendar"
-  | "kanban";
+  | "kanban"
+  | "themeEditor";
 
 /** Returns the topmost overlay to dismiss, or null when nothing is open. */
 export function resolveOverlayDismiss(state: OverlayState): OverlayDismissTarget | null {
@@ -45,5 +47,6 @@ export function resolveOverlayDismiss(state: OverlayState): OverlayDismissTarget
   if (state.timelineOpen) return "timeline";
   if (state.calendarOpen) return "calendar";
   if (state.kanbanOpen) return "kanban";
+  if (state.themeEditorOpen) return "themeEditor";
   return null;
 }

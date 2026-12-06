@@ -8,6 +8,7 @@ import {
   LayoutGrid,
   Moon,
   Network,
+  Palette,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -35,6 +36,7 @@ import { KiwiWhiteboardScreen } from "./components/KiwiWhiteboardScreen";
 import { KiwiTimeline } from "./components/KiwiTimeline";
 import { KiwiCalendar } from "./components/KiwiCalendar";
 import { KiwiKanban } from "./components/KiwiKanban";
+import { KiwiThemeEditor } from "./components/KiwiThemeEditor";
 import { KiwiRecentStart } from "./components/KiwiRecentStart";
 import { KiwiSplitLayout, KiwiSplitPane } from "./components/KiwiSplitPane";
 import { KanbanDragProvider } from "./components/kanban/KanbanDragProvider";
@@ -87,6 +89,7 @@ import {
 } from "./lib/spaceUrl";
 import { migrateSpaceScopedKeys } from "./lib/spaceStorage";
 import { useTheme } from "./hooks/useTheme";
+import { findPreset, presetId } from "./themes";
 import { isMarkdown, isCanvasFile, isExcalidrawFile } from "./lib/paths";
 import { canOpenInSplit, OpenInSplitContext } from "./lib/splitView";
 import { type TreeRevealRequest } from "./lib/treeReveal";
@@ -145,6 +148,7 @@ export default function App() {
   const [timelineOpen, setTimelineOpen] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [kanbanOpen, setKanbanOpen] = useState(false);
+  const [themeEditorOpen, setThemeEditorOpen] = useState(false);
   const [treeRevealRequest, setTreeRevealRequest] = useState<TreeRevealRequest | null>(null);
   const treeRef = useRef<KiwiTreeHandle>(null);
   const treeFilterRef = useRef<HTMLInputElement>(null);
@@ -172,6 +176,7 @@ export default function App() {
     setRefactorOpen(false);
     setGraphOpen(false);
     setHistoryOpen(false);
+    setThemeEditorOpen(false);
   }, []);
 
   const [isMobile, setIsMobile] = useState(() => typeof window !== "undefined" && window.innerWidth < 768);
@@ -220,10 +225,16 @@ export default function App() {
     } catch { return 272; }
   });
   const resizing = useRef(false);
-  const { theme, toggleTheme, themeLocked } = useTheme({
+  const { theme, toggleTheme, preset, setPreset, presets, presetErrors, themeLocked } = useTheme({
     serverPrefs: prefsLoaded ? prefs : null,
     onPresetChange: (preset) => updatePreferences({ theme: preset }),
   });
+
+  useEffect(() => {
+    if (themeLocked && themeEditorOpen) {
+      setThemeEditorOpen(false);
+    }
+  }, [themeLocked, themeEditorOpen]);
   const currentSpace = getEffectiveSpace();
   const { recent, recordVisit } = useRecentPages(currentSpace);
   const { starred, toggle: toggleStar, isStarred } = useStarredPages(currentSpace);
@@ -255,13 +266,15 @@ export default function App() {
     timelineOpen,
     calendarOpen,
     kanbanOpen,
+    themeEditorOpen,
     splitOpen: false,
     pageViewHidden: false,
   });
   // Something other than the page view fills <main>, hiding any split view.
   const pageViewHidden =
     basesOpen || canvasOpen || whiteboardOpen || timelineOpen || calendarOpen || kanbanOpen ||
-    dataOpen || refactorOpen || graphOpen || (historyOpen && !!activePath);
+    dataOpen || refactorOpen || graphOpen || (historyOpen && !!activePath) ||
+    (themeEditorOpen && !themeLocked);
   stateRef.current = {
     editing,
     activePath,
@@ -278,6 +291,7 @@ export default function App() {
     timelineOpen,
     calendarOpen,
     kanbanOpen,
+    themeEditorOpen,
     splitOpen: split.pane !== null,
     pageViewHidden,
   };
@@ -544,6 +558,9 @@ export default function App() {
               break;
             case "kanban":
               setKanbanOpen(false);
+              break;
+            case "themeEditor":
+              setThemeEditorOpen(false);
               break;
           }
           break;
@@ -960,9 +977,21 @@ const handleSpaceSwitch = useCallback(() => {
               <HelpCircle className="h-4 w-4" />
             </ToolbarButton>
             {!themeLocked && (
-              <ToolbarButton onClick={toggleTheme} label={theme === "dark" ? "Light mode" : "Dark mode"}>
-                {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-              </ToolbarButton>
+              <>
+                <ToolbarButton
+                  onClick={() => {
+                    const wasOpen = themeEditorOpen;
+                    closeAllViews();
+                    setThemeEditorOpen(!wasOpen);
+                  }}
+                  label="Theme editor"
+                >
+                  <Palette className="h-4 w-4" />
+                </ToolbarButton>
+                <ToolbarButton onClick={toggleTheme} label={theme === "dark" ? "Light mode" : "Dark mode"}>
+                  {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </ToolbarButton>
+              </>
             )}
           </div>
         </header>
@@ -1040,7 +1069,7 @@ const handleSpaceSwitch = useCallback(() => {
           )}
 
           {/* Main content area */}
-          <main className={`flex-1 relative ${basesOpen || canvasOpen || whiteboardOpen || timelineOpen || calendarOpen || kanbanOpen || dataOpen || graphOpen ? "overflow-hidden" : "overflow-auto kiwi-scroll"}`}>
+          <main className={`flex-1 relative ${basesOpen || canvasOpen || whiteboardOpen || timelineOpen || calendarOpen || kanbanOpen || dataOpen || graphOpen || themeEditorOpen ? "overflow-hidden" : "overflow-auto kiwi-scroll"}`}>
             {basesOpen ? (
               <KiwiBases
                 onClose={() => setBasesOpen(false)}
@@ -1104,6 +1133,18 @@ const handleSpaceSwitch = useCallback(() => {
                 onCompare={isMobile ? undefined : (version) => {
                   setHistoryOpen(false);
                   split.open(activePath, version);
+                }}
+              />
+            ) : themeEditorOpen && !themeLocked ? (
+              <KiwiThemeEditor
+                activePreset={preset}
+                presets={presets}
+                presetErrors={presetErrors}
+                onSelectPreset={setPreset}
+                onClose={() => setThemeEditorOpen(false)}
+                onPresetReset={() => {
+                  const fallback = findPreset("kiwi", presets) ?? presets[0];
+                  setPreset(fallback ? presetId(fallback) : "kiwi");
                 }}
               />
             ) : (
