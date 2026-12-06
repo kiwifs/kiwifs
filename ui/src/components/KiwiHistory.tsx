@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import ReactDiffViewer, { DiffMethod } from "react-diff-viewer-continued";
 import { formatDistanceToNow, parseISO } from "date-fns";
-import { GitBranch, History, RotateCcw, User, X } from "lucide-react";
+import { Columns2, GitBranch, History, RotateCcw, User, X } from "lucide-react";
 import { api, type BlameLine, type Version } from "@kw/lib/api";
 import { titleize } from "@kw/lib/paths";
 import { Button } from "@kw/components/ui/button";
@@ -14,6 +14,8 @@ type Props = {
   path: string;
   onClose: () => void;
   onRestored?: () => void;
+  /** Show a past version beside the current page. */
+  onCompare?: (version: string) => void;
 };
 
 // Parse git date strings liberally — git uses multiple formats depending on
@@ -30,13 +32,13 @@ function parseDate(d: string): Date | null {
   return isNaN(fallback.getTime()) ? null : fallback;
 }
 
-function relative(d: string): string {
+export function relativeVersionDate(d: string): string {
   const parsed = parseDate(d);
   if (!parsed) return d;
   return formatDistanceToNow(parsed, { addSuffix: true });
 }
 
-export function KiwiHistory({ path, onClose, onRestored }: Props) {
+export function KiwiHistory({ path, onClose, onRestored, onCompare }: Props) {
   const [versions, setVersions] = useState<Version[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedHash, setSelectedHash] = useState<string | null>(null);
@@ -150,6 +152,10 @@ export function KiwiHistory({ path, onClose, onRestored }: Props) {
     }
   }
 
+  // The newest version is what the page already shows.
+  const pastVersion =
+    selectedHash && versions && versions.length > 0 && selectedHash !== versions[0].hash ? selectedHash : null;
+
   return (
     <div className="flex flex-col h-full">
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-8 py-3 border-b border-border">
@@ -182,10 +188,15 @@ export function KiwiHistory({ path, onClose, onRestored }: Props) {
           </div>
         </div>
         <div className="flex items-center gap-2">
-          {selectedHash && versions && versions.length > 0 && selectedHash !== versions[0].hash && (
+          {onCompare && pastVersion && (
+            <Button variant="outline" size="sm" onClick={() => onCompare(pastVersion)}>
+              <Columns2 className="h-3.5 w-3.5" /> Compare with current
+            </Button>
+          )}
+          {pastVersion && (
             confirmRestore ? (
               <div className="flex items-center gap-1">
-                <span className="text-xs text-muted-foreground">Restore {selectedHash.slice(0, 7)}?</span>
+                <span className="text-xs text-muted-foreground">Restore {pastVersion.slice(0, 7)}?</span>
                 <Button size="sm" className="h-7 text-xs" onClick={restoreVersion} disabled={restoring}>
                   {restoring ? "Restoring…" : "Yes"}
                 </Button>
@@ -251,7 +262,7 @@ export function KiwiHistory({ path, onClose, onRestored }: Props) {
                           </span>
                         </div>
                         <div className="mt-0.5 text-[11px] text-muted-foreground">
-                          {relative(v.date)}
+                          {relativeVersionDate(v.date)}
                         </div>
                       </button>
                     </li>
@@ -282,7 +293,7 @@ export function KiwiHistory({ path, onClose, onRestored }: Props) {
                           {bl.hash.slice(0, 7)}
                         </td>
                         <td className="text-muted-foreground pr-3 py-0.5 w-24 text-[10px]">
-                          {relative(bl.date)}
+                          {relativeVersionDate(bl.date)}
                         </td>
                         <td className="py-0.5 whitespace-pre">{bl.text}</td>
                       </tr>

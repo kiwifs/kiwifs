@@ -55,6 +55,7 @@ Each section is collapsible (state saved to localStorage).
 Fills the remaining width (`flex-1`). Renders one of:
 
 - **Page view** (`KiwiPage`) — markdown render with ToC, backlinks, comments, widgets.
+- **Split view** (`KiwiSplitLayout`, `KiwiSplitPane`) — a second page beside the page view or editor, with a draggable divider between them. Open it from "Open in split view" in the tree or wiki-link context menu, toggle it with `Mod+\`, or pick "Compare with current" in History to show an old version read-only. Each pane navigates and edits on its own; the pane and its width are kept for the tab in sessionStorage. Not offered below 768px.
 - **Editor** (`KiwiEditor`) — three modes over the same file: Live (CodeMirror with live preview decorations), Visual (BlockNote; saves merge edits onto the original bytes) and Source (CodeMirror), with slash commands and optional Vim keys.
 - **Graph** (`KiwiGraph`) — Sigma.js force-directed knowledge graph with link-type filtering.
 - **History** (`KiwiHistory`) — version diff viewer.

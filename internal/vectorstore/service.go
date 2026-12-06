@@ -130,6 +130,7 @@ func NewService(root string, source storage.Storage, embedder embed.Embedder, st
 		s.wg.Add(1)
 		go s.worker()
 	}
+	activateEmbedMetrics()
 	return s, nil
 }
 
@@ -384,14 +385,18 @@ type queryEmbedder interface {
 	EmbedQuery(ctx context.Context, text string) ([]float32, error)
 }
 
-func embedDocuments(ctx context.Context, e embed.Embedder, texts []string) ([][]float32, error) {
+func embedDocuments(ctx context.Context, e embed.Embedder, texts []string) (vecs [][]float32, err error) {
+	ctx, done := meterEmbed(ctx, purposeDocument, texts)
+	defer func() { done(err) }()
 	if de, ok := e.(documentEmbedder); ok {
 		return de.EmbedDocuments(ctx, texts)
 	}
 	return e.Embed(ctx, texts)
 }
 
-func embedQuery(ctx context.Context, e embed.Embedder, text string) ([]float32, error) {
+func embedQuery(ctx context.Context, e embed.Embedder, text string) (vec []float32, err error) {
+	ctx, done := meterEmbed(ctx, purposeQuery, []string{text})
+	defer func() { done(err) }()
 	if qe, ok := e.(queryEmbedder); ok {
 		return qe.EmbedQuery(ctx, text)
 	}

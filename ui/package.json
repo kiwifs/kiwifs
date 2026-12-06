@@ -131,6 +131,7 @@
     "react-map-gl": "^8.1.1",
     "react-markdown": "^9.0.1",
     "react-medium-image-zoom": "^5.4.3",
+    "react-resizable-panels": "^4.27.1",
     "recharts": "^3.8.1",
     "rehype-autolink-headings": "^7.1.0",
     "rehype-katex": "^7.0.1",
