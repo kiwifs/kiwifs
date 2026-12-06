@@ -89,7 +89,6 @@ import {
 } from "./lib/spaceUrl";
 import { migrateSpaceScopedKeys } from "./lib/spaceStorage";
 import { useTheme } from "./hooks/useTheme";
-import { findPreset, presetId } from "./themes";
 import { isMarkdown, isCanvasFile, isExcalidrawFile } from "./lib/paths";
 import { canOpenInSplit, OpenInSplitContext } from "./lib/splitView";
 import { type TreeRevealRequest } from "./lib/treeReveal";
@@ -438,8 +437,8 @@ export default function App() {
           break;
         case "toggle_editor": {
           if (!features.edit) return;
-          const { activePath, graphOpen, historyOpen, dataOpen, refactorOpen } = state;
-          if (!activePath || graphOpen || historyOpen || dataOpen || refactorOpen) return;
+          const { activePath, graphOpen, historyOpen, dataOpen, refactorOpen, themeEditorOpen } = state;
+          if (!activePath || graphOpen || historyOpen || dataOpen || refactorOpen || themeEditorOpen) return;
           e.preventDefault();
           setEditing((v) => !v);
           break;
@@ -758,6 +757,7 @@ const handleSpaceSwitch = useCallback(() => {
       setTimelineOpen(false);
       setCalendarOpen(false);
       setKanbanOpen(false);
+      setThemeEditorOpen(false);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -815,6 +815,7 @@ const handleSpaceSwitch = useCallback(() => {
     setTimelineOpen(false);
     setCalendarOpen(false);
     setKanbanOpen(false);
+    setThemeEditorOpen(false);
     recordVisit(path);
     if (isMobile) setSidebarOpen(false);
   }
@@ -1142,10 +1143,7 @@ const handleSpaceSwitch = useCallback(() => {
                 presetErrors={presetErrors}
                 onSelectPreset={setPreset}
                 onClose={() => setThemeEditorOpen(false)}
-                onPresetReset={() => {
-                  const fallback = findPreset("kiwi", presets) ?? presets[0];
-                  setPreset(fallback ? presetId(fallback) : "kiwi");
-                }}
+                onPresetReset={() => setPreset(preset)}
               />
             ) : (
               <KiwiSplitLayout

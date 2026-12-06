@@ -5,7 +5,7 @@ import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover";
-import { applyKiwiTheme, type KiwiThemeOverrides, type KiwiTokens } from "../lib/kiwiTheme";
+import { applyKiwiTheme, removeKiwiTheme, type KiwiThemeOverrides, type KiwiTokens } from "../lib/kiwiTheme";
 import { getCustomTheme, setCustomTheme } from "../hooks/useTheme";
 import { api } from "../lib/api";
 import {
@@ -350,6 +350,22 @@ export function KiwiThemeEditor({
     setSelectedPresetId(match ? presetId(match) : null);
   }, [activePreset, availablePresets]);
 
+  // Token edits apply live but only persist on Save, so leaving the editor any
+  // way (close, Escape, navigating away) must put the persisted theme back.
+  const persistedRef = useRef({ activePreset, availablePresets });
+  persistedRef.current = { activePreset, availablePresets };
+  useEffect(() => {
+    return () => {
+      const { activePreset: name, availablePresets: list } = persistedRef.current;
+      if (!name) return;
+      const custom = getCustomTheme();
+      const found = custom ? null : findPreset(name, list);
+      if (custom) applyKiwiTheme(custom);
+      else if (found) applyKiwiTheme(presetToOverrides(found));
+      else removeKiwiTheme();
+    };
+  }, []);
+
   useEffect(() => {
     const observer = new MutationObserver(() => {
       setIsDark(document.documentElement.classList.contains("dark"));
@@ -489,7 +505,7 @@ export function KiwiThemeEditor({
           <span className="text-xs text-muted-foreground px-2 py-0.5 rounded bg-muted">
             {isDark ? "Dark" : "Light"} mode
           </span>
-          <Button variant="ghost" size="icon" onClick={onClose}>
+          <Button variant="ghost" size="icon" onClick={onClose} aria-label="Close theme editor">
             <X className="h-4 w-4" />
           </Button>
         </header>
