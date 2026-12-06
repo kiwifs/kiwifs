@@ -84,9 +84,15 @@ func (e *Voyage) Embed(ctx context.Context, texts []string) ([][]float32, error)
 			Embedding []float32 `json:"embedding"`
 			Index     int       `json:"index"`
 		} `json:"data"`
+		Usage *struct {
+			TotalTokens *int64 `json:"total_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("voyage embed: decode: %w", err)
+	}
+	if parsed.Usage != nil && parsed.Usage.TotalTokens != nil {
+		ReportUsage(ctx, *parsed.Usage.TotalTokens)
 	}
 	out := make([][]float32, len(parsed.Data))
 	for _, d := range parsed.Data {

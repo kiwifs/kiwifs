@@ -75,6 +75,9 @@ func TestEmbedMetricsCountIndexAndSearch(t *testing.T) {
 	if got := doc.inputTokens - docBefore.inputTokens; got != 5*chunks {
 		t.Errorf("document tokens = %d, want %d", got, 5*chunks)
 	}
+	if got := doc.usageReported - docBefore.usageReported; got != 1 {
+		t.Errorf("document usageReported = %d, want 1", got)
+	}
 	if doc.inputBytes-docBefore.inputBytes <= 0 {
 		t.Error("document bytes did not grow")
 	}
@@ -83,6 +86,9 @@ func TestEmbedMetricsCountIndexAndSearch(t *testing.T) {
 	}
 	if got := query.inputTokens - queryBefore.inputTokens; got != 5 {
 		t.Errorf("query tokens = %d, want 5", got)
+	}
+	if got := query.usageReported - queryBefore.usageReported; got != 1 {
+		t.Errorf("query usageReported = %d, want 1", got)
 	}
 	if got := query.inputBytes - queryBefore.inputBytes; got != int64(len("embedding calls")) {
 		t.Errorf("query bytes = %d, want %d", got, len("embedding calls"))
@@ -106,6 +112,41 @@ func TestEmbedMetricsCountErrors(t *testing.T) {
 	}
 	if after.inputTokens != before.inputTokens {
 		t.Error("a failed call added tokens")
+	}
+	if after.usageReported != before.usageReported {
+		t.Error("a failed call incremented usageReported")
+	}
+}
+
+func TestEmbedMetricsDistinguishUnreportedFromZeroTokens(t *testing.T) {
+	before := snapshotEmbed(purposeQuery)
+
+	// Silent provider: ReportUsage is never called.
+	recordEmbed(purposeQuery, []string{"silent"}, &embed.Usage{}, 10*time.Millisecond, nil)
+	afterSilent := snapshotEmbed(purposeQuery)
+	if afterSilent.requests-before.requests != 1 {
+		t.Fatalf("silent requests delta = %d, want 1", afterSilent.requests-before.requests)
+	}
+	if afterSilent.usageReported != before.usageReported {
+		t.Errorf("silent call incremented usageReported: %d -> %d", before.usageReported, afterSilent.usageReported)
+	}
+	if afterSilent.inputTokens != before.inputTokens {
+		t.Errorf("silent call changed inputTokens: %d -> %d", before.inputTokens, afterSilent.inputTokens)
+	}
+
+	// Provider that explicitly reports 0 tokens.
+	var zeroUsage embed.Usage
+	embed.ReportUsage(embed.WithUsage(context.Background(), &zeroUsage), 0)
+	recordEmbed(purposeQuery, []string{"zero"}, &zeroUsage, 10*time.Millisecond, nil)
+	afterZero := snapshotEmbed(purposeQuery)
+	if afterZero.requests-afterSilent.requests != 1 {
+		t.Fatalf("zero-token requests delta = %d, want 1", afterZero.requests-afterSilent.requests)
+	}
+	if afterZero.usageReported-afterSilent.usageReported != 1 {
+		t.Errorf("zero-token usageReported delta = %d, want 1", afterZero.usageReported-afterSilent.usageReported)
+	}
+	if afterZero.inputTokens != afterSilent.inputTokens {
+		t.Errorf("zero-token call changed inputTokens: %d -> %d", afterSilent.inputTokens, afterZero.inputTokens)
 	}
 }
 
@@ -132,8 +173,10 @@ func TestWriteEmbedMetricsFormat(t *testing.T) {
 		"# TYPE kiwi_embed_inputs_total counter",
 		"# TYPE kiwi_embed_input_bytes_total counter",
 		"# TYPE kiwi_embed_input_tokens_total counter",
+		"# TYPE kiwi_embed_usage_reported_total counter",
 		"# TYPE kiwi_embed_duration_seconds histogram",
 		`kiwi_embed_requests_total{purpose="document"}`,
+		`kiwi_embed_usage_reported_total{purpose="query"}`,
 		`kiwi_embed_duration_seconds_sum{purpose="query"}`,
 	} {
 		if !strings.Contains(out, want) {

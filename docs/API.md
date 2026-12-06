@@ -45,7 +45,8 @@ page) or `purpose="query"` (a search):
 | `kiwi_embed_request_errors_total` | counter | Calls that failed |
 | `kiwi_embed_inputs_total` | counter | Texts sent: page chunks or search queries |
 | `kiwi_embed_input_bytes_total` | counter | Bytes of text sent |
-| `kiwi_embed_input_tokens_total` | counter | Input tokens the provider reported; stays 0 for providers that don't report usage (OpenAI and OpenAI-compatible endpoints do) |
+| `kiwi_embed_input_tokens_total` | counter | Input tokens the provider reported (OpenAI, Ollama, Cohere, Voyage, Bedrock, and Vertex); compare with `kiwi_embed_usage_reported_total` to distinguish unreported usage from zero tokens |
+| `kiwi_embed_usage_reported_total` | counter | Embedding calls for which the provider reported token usage |
 | `kiwi_embed_duration_seconds` | histogram | Time per call |
 
 Every write re-embeds the whole page and a reindex re-embeds every page, so
