@@ -32,7 +32,25 @@ For the full interactive API reference, see [docs.kiwifs.com/api-reference](http
 
 ```
 GET  /health                               → {"status":"ok"}
+GET  /metrics                              → Prometheus text format
 ```
+
+`/metrics` reports build info, uptime, SSE subscribers and janitor issues. With vector
+search on, it also counts the embedding calls, labelled `purpose="document"` (indexing a
+page) or `purpose="query"` (a search):
+
+| Metric | Type | What it counts |
+| --- | --- | --- |
+| `kiwi_embed_requests_total` | counter | Embedding calls |
+| `kiwi_embed_request_errors_total` | counter | Calls that failed |
+| `kiwi_embed_inputs_total` | counter | Texts sent: page chunks or search queries |
+| `kiwi_embed_input_bytes_total` | counter | Bytes of text sent |
+| `kiwi_embed_input_tokens_total` | counter | Input tokens the provider reported; stays 0 for providers that don't report usage (OpenAI and OpenAI-compatible endpoints do) |
+| `kiwi_embed_duration_seconds` | histogram | Time per call |
+
+Every write re-embeds the whole page and a reindex re-embeds every page, so
+`kiwi_embed_input_tokens_total` follows what an embedding provider bills:
+`increase(kiwi_embed_input_tokens_total[30d])` gives a month's tokens.
 
 ---
 

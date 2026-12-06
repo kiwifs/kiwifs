@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kiwifs/kiwifs/internal/vectorstore"
 	"github.com/labstack/echo/v4"
 )
 
@@ -152,5 +153,6 @@ func (h *Handlers) Metrics(c echo.Context) error {
 			fmt.Fprintf(&b, "kiwi_janitor_issues %d\n", len(r.Issues))
 		}
 	}
+	vectorstore.WriteEmbedMetrics(&b)
 	return c.Blob(http.StatusOK, "text/plain; version=0.0.4; charset=utf-8", []byte(b.String()))
 }
