@@ -62,6 +62,20 @@ async function flush() {
   }
 }
 
+async function openThemeEditor() {
+  const trigger = container.querySelector('button[aria-label="Theme editor"]') as HTMLButtonElement;
+  await act(async () => {
+    trigger.click();
+  });
+  await flush();
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  setter.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 beforeEach(() => {
   (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
   (globalThis as Record<string, unknown>).EventSource = StubEventSource;
@@ -132,6 +146,69 @@ describe("App theme editor integration", () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     });
     expect(container.querySelector('[data-testid="theme-preset-list"]')).toBeNull();
+  });
+
+  it("closes the theme editor on back/forward navigation", async () => {
+    mockAppApis({ themeLocked: false });
+    await useUIConfigStore.getState().load();
+    await act(async () => {
+      root.render(<App />);
+    });
+    await flush();
+
+    await openThemeEditor();
+    expect(container.querySelector('[data-testid="theme-preset-list"]')).not.toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(container.querySelector('[data-testid="theme-preset-list"]')).toBeNull();
+  });
+
+  it("drops unsaved token edits when the editor closes", async () => {
+    mockAppApis({ themeLocked: false });
+    await useUIConfigStore.getState().load();
+    await act(async () => {
+      root.render(<App />);
+    });
+    await flush();
+
+    await openThemeEditor();
+    const input = container.querySelector("input.font-mono.h-8") as HTMLInputElement;
+    expect(input).not.toBeNull();
+    await act(async () => {
+      setInputValue(input, "123px");
+    });
+    expect(document.getElementById("kiwi-theme-overrides")?.textContent).toContain("123px");
+
+    const close = container.querySelector('button[aria-label="Close theme editor"]') as HTMLButtonElement;
+    await act(async () => {
+      close.click();
+    });
+    expect(container.querySelector('[data-testid="theme-preset-list"]')).toBeNull();
+    expect(document.getElementById("kiwi-theme-overrides")?.textContent ?? "").not.toContain("123px");
+    expect(api.putTheme).not.toHaveBeenCalled();
+  });
+
+  it("reset keeps the current preset instead of switching to Kiwi", async () => {
+    mockAppApis({ themeLocked: false });
+    localStorage.setItem("kiwifs-preset", "corporate-light");
+    await useUIConfigStore.getState().load();
+    await act(async () => {
+      root.render(<App />);
+    });
+    await flush();
+
+    await openThemeEditor();
+    const reset = Array.from(container.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "Reset",
+    ) as HTMLButtonElement | undefined;
+    expect(reset).toBeDefined();
+    await act(async () => {
+      reset!.click();
+    });
+    expect(localStorage.getItem("kiwifs-preset")).toBe("corporate-light");
+    expect(api.putTheme).toHaveBeenCalledWith(expect.objectContaining({ preset: "corporate-light" }));
   });
 
   it("hides the theme editor toolbar button when theme_locked is true", async () => {
