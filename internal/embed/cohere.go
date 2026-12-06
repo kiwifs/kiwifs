@@ -77,9 +77,19 @@ func (e *Cohere) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		Embeddings struct {
 			Float [][]float32 `json:"float"`
 		} `json:"embeddings"`
+		Meta *struct {
+			BilledUnits *struct {
+				InputTokens *float64 `json:"input_tokens"`
+			} `json:"billed_units"`
+		} `json:"meta"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("cohere embed: decode: %w", err)
+	}
+	if parsed.Meta != nil && parsed.Meta.BilledUnits != nil {
+		if tokens, ok := parseTokenCount(parsed.Meta.BilledUnits.InputTokens); ok {
+			ReportUsage(ctx, tokens)
+		}
 	}
 	if e.dims == 0 && len(parsed.Embeddings.Float) > 0 {
 		e.dims = len(parsed.Embeddings.Float[0])

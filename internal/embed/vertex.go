@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"strings"
 
 	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/google"
@@ -19,6 +20,7 @@ import (
 // credentials on a GCE/GKE/Cloud Run workload.
 type Vertex struct {
 	client   *http.Client
+	baseURL  string
 	project  string
 	location string
 	model    string
@@ -85,9 +87,13 @@ func (e *Vertex) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	if err != nil {
 		return nil, err
 	}
+	baseURL := e.baseURL
+	if baseURL == "" {
+		baseURL = fmt.Sprintf("https://%s-aiplatform.googleapis.com", e.location)
+	}
 	url := fmt.Sprintf(
-		"https://%s-aiplatform.googleapis.com/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
-		e.location, e.project, e.location, e.model,
+		"%s/v1/projects/%s/locations/%s/publishers/google/models/%s:predict",
+		strings.TrimRight(baseURL, "/"), e.project, e.location, e.model,
 	)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
@@ -106,7 +112,10 @@ func (e *Vertex) Embed(ctx context.Context, texts []string) ([][]float32, error)
 	var parsed struct {
 		Predictions []struct {
 			Embeddings struct {
-				Values []float32 `json:"values"`
+				Values     []float32 `json:"values"`
+				Statistics *struct {
+					TokenCount *float64 `json:"token_count"`
+				} `json:"statistics"`
 			} `json:"embeddings"`
 		} `json:"predictions"`
 	}
@@ -114,8 +123,19 @@ func (e *Vertex) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		return nil, fmt.Errorf("vertex embed: decode: %w", err)
 	}
 	out := make([][]float32, len(parsed.Predictions))
+	var totalTokens int64
+	var reported bool
 	for i, p := range parsed.Predictions {
 		out[i] = p.Embeddings.Values
+		if p.Embeddings.Statistics != nil {
+			if tokens, ok := parseTokenCount(p.Embeddings.Statistics.TokenCount); ok {
+				totalTokens += tokens
+				reported = true
+			}
+		}
+	}
+	if reported {
+		ReportUsage(ctx, totalTokens)
 	}
 	if e.dims == 0 && len(out) > 0 {
 		e.dims = len(out[0])

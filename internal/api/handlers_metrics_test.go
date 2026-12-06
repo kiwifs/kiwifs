@@ -53,7 +53,7 @@ func TestMetricsIncludesEmbeddingCounters(t *testing.T) {
 		t.Fatalf("/metrics status = %d, want 200", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{"kiwi_build_info", `kiwi_embed_requests_total{purpose="query"}`, "kiwi_embed_duration_seconds_count"} {
+	for _, want := range []string{"kiwi_build_info", `kiwi_embed_requests_total{purpose="query"}`, `kiwi_embed_usage_reported_total{purpose="query"}`, "kiwi_embed_duration_seconds_count"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("/metrics lacks %q", want)
 		}

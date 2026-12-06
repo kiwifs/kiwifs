@@ -21,8 +21,12 @@ import (
 //
 // Titan v1/v2 only accept one inputText at a time, so we loop client-side.
 // Cohere-on-Bedrock accepts a batch; we send one call.
+type bedrockInvoker interface {
+	InvokeModel(ctx context.Context, params *bedrockruntime.InvokeModelInput, optFns ...func(*bedrockruntime.Options)) (*bedrockruntime.InvokeModelOutput, error)
+}
+
 type Bedrock struct {
-	client *bedrockruntime.Client
+	client bedrockInvoker
 	model  string
 	dims   int
 }
@@ -63,20 +67,29 @@ func (e *Bedrock) Embed(ctx context.Context, texts []string) ([][]float32, error
 		return e.embedCohereBatch(ctx, texts)
 	}
 	out := make([][]float32, len(texts))
+	var totalTokens int64
+	var reported bool
 	for i, t := range texts {
-		v, err := e.embedTitanOne(ctx, t)
+		v, tokens, ok, err := e.embedTitanOne(ctx, t)
 		if err != nil {
 			return nil, err
 		}
 		out[i] = v
+		if ok {
+			totalTokens += tokens
+			reported = true
+		}
+	}
+	if reported {
+		ReportUsage(ctx, totalTokens)
 	}
 	return out, nil
 }
 
-func (e *Bedrock) embedTitanOne(ctx context.Context, text string) ([]float32, error) {
+func (e *Bedrock) embedTitanOne(ctx context.Context, text string) ([]float32, int64, bool, error) {
 	body, err := json.Marshal(map[string]any{"inputText": text})
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	resp, err := e.client.InvokeModel(ctx, &bedrockruntime.InvokeModelInput{
 		ModelId:     &e.model,
@@ -85,18 +98,22 @@ func (e *Bedrock) embedTitanOne(ctx context.Context, text string) ([]float32, er
 		Body:        body,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("bedrock invoke: %w", err)
+		return nil, 0, false, fmt.Errorf("bedrock invoke: %w", err)
 	}
 	var parsed struct {
-		Embedding []float32 `json:"embedding"`
+		Embedding           []float32 `json:"embedding"`
+		InputTextTokenCount *int64    `json:"inputTextTokenCount"`
 	}
 	if err := json.Unmarshal(resp.Body, &parsed); err != nil {
-		return nil, fmt.Errorf("bedrock decode: %w", err)
+		return nil, 0, false, fmt.Errorf("bedrock decode: %w", err)
 	}
 	if e.dims == 0 {
 		e.dims = len(parsed.Embedding)
 	}
-	return parsed.Embedding, nil
+	if parsed.InputTextTokenCount != nil && *parsed.InputTextTokenCount >= 0 {
+		return parsed.Embedding, *parsed.InputTextTokenCount, true, nil
+	}
+	return parsed.Embedding, 0, false, nil
 }
 
 func (e *Bedrock) embedCohereBatch(ctx context.Context, texts []string) ([][]float32, error) {
@@ -118,9 +135,19 @@ func (e *Bedrock) embedCohereBatch(ctx context.Context, texts []string) ([][]flo
 	}
 	var parsed struct {
 		Embeddings [][]float32 `json:"embeddings"`
+		Meta       *struct {
+			BilledUnits *struct {
+				InputTokens *float64 `json:"input_tokens"`
+			} `json:"billed_units"`
+		} `json:"meta"`
 	}
 	if err := json.Unmarshal(resp.Body, &parsed); err != nil {
 		return nil, fmt.Errorf("bedrock decode: %w", err)
+	}
+	if parsed.Meta != nil && parsed.Meta.BilledUnits != nil {
+		if tokens, ok := parseTokenCount(parsed.Meta.BilledUnits.InputTokens); ok {
+			ReportUsage(ctx, tokens)
+		}
 	}
 	if e.dims == 0 && len(parsed.Embeddings) > 0 {
 		e.dims = len(parsed.Embeddings[0])
