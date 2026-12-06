@@ -117,7 +117,9 @@ export function KiwiToC({ markdown, containerRef }: Props) {
                 href={`#${h.id}`}
                 onClick={(e) => {
                   e.preventDefault();
-                  const el = document.getElementById(h.id);
+                  // Split view can show two pages with the same heading ids.
+                  const el = containerRef.current?.querySelector<HTMLElement>(`#${CSS.escape(h.id)}`)
+                    ?? document.getElementById(h.id);
                   if (el) {
                     el.scrollIntoView({ behavior: "smooth", block: "start" });
                     history.replaceState(null, "", `#${h.id}`);

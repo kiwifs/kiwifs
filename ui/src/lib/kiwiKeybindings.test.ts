@@ -16,6 +16,11 @@ describe("normalizeChord", () => {
     expect(normalizeChord("Mod+K")).toBe("mod+k");
     expect(normalizeChord("Escape")).toBe("escape");
   });
+
+  it("spells backslash either way", () => {
+    expect(normalizeChord("Mod+Backslash")).toBe("mod+\\");
+    expect(normalizeChord("Ctrl+\\")).toBe("mod+\\");
+  });
 });
 
 describe("eventMatchesChord", () => {
@@ -82,6 +87,17 @@ describe("matchBoundAction", () => {
       altKey: false,
     } as KeyboardEvent;
     expect(matchBoundAction(e, bindings)).toBe("graph");
+  });
+
+  it("toggles split view on Mod+\\ by default", () => {
+    const e = {
+      key: "\\",
+      ctrlKey: false,
+      metaKey: true,
+      shiftKey: false,
+      altKey: false,
+    } as KeyboardEvent;
+    expect(matchBoundAction(e, mergeKeybindings(null))).toBe("toggle_split_view");
   });
 });
 

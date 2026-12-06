@@ -11,20 +11,21 @@ import (
 
 // Action IDs for app-level shortcuts. Unknown keys in config are ignored.
 var knownActions = map[string]struct{}{
-	"search":             {},
-	"new_page":           {},
-	"toggle_editor":      {},
-	"save":               {},
-	"toggle_sidebar":     {},
-	"graph":              {},
-	"toggle_bases":       {},
-	"toggle_timeline":    {},
-	"toggle_kanban":      {},
-	"toggle_mode":        {},
-	"shortcuts_help":     {},
-	"undo":               {},
-	"focus_tree_filter":  {},
-	"close_overlay":      {},
+	"search":            {},
+	"new_page":          {},
+	"toggle_editor":     {},
+	"save":              {},
+	"toggle_sidebar":    {},
+	"graph":             {},
+	"toggle_bases":      {},
+	"toggle_timeline":   {},
+	"toggle_kanban":     {},
+	"toggle_split_view": {},
+	"toggle_mode":       {},
+	"shortcuts_help":    {},
+	"undo":              {},
+	"focus_tree_filter": {},
+	"close_overlay":     {},
 }
 
 // DefaultBindings are used when no config overrides are present.
@@ -38,6 +39,7 @@ var DefaultBindings = map[string]string{
 	"toggle_bases":      "Mod+Shift+B",
 	"toggle_timeline":   "Mod+Shift+T",
 	"toggle_kanban":     "Mod+Shift+W",
+	"toggle_split_view": "Mod+\\",
 	"toggle_mode":       "Mod+Shift+E",
 	"shortcuts_help":    "Mod+/",
 	"undo":              "Mod+Z",
@@ -125,6 +127,8 @@ func normalizeKey(key string) string {
 		return "escape"
 	case "slash", "/":
 		return "/"
+	case "backslash", "\\":
+		return "\\"
 	case "question", "?":
 		return "?"
 	default:
