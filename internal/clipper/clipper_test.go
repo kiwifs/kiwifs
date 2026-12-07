@@ -2,10 +2,13 @@ package clipper
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/kiwifs/kiwifs/internal/netguard"
 )
 
 func TestClip(t *testing.T) {
@@ -135,6 +138,37 @@ func TestClip(t *testing.T) {
 		_, _, err := Clip(context.Background(), req, nil)
 		if err == nil {
 			t.Error("Expected error for invalid URL")
+		}
+	})
+
+	t.Run("default client refuses internal addresses", func(t *testing.T) {
+		internal := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`<html><body><article><p>{"AccessKeyId":"ASIAINTERNALSECRET"}</p></article></body></html>`))
+		}))
+		defer internal.Close()
+		redirector := httptest.NewServer(http.RedirectHandler(internal.URL, http.StatusFound))
+		defer redirector.Close()
+
+		for _, u := range []string{
+			internal.URL + "/latest/meta-data/iam/security-credentials/role",
+			"http://169.254.169.254/latest/meta-data/",
+			redirector.URL,
+		} {
+			_, content, err := Clip(context.Background(), ClipRequest{URL: u}, nil)
+			if !errors.Is(err, netguard.ErrNonPublicAddress) {
+				t.Errorf("Clip(%s): err = %v, want ErrNonPublicAddress", u, err)
+			}
+			if strings.Contains(content, "ASIAINTERNALSECRET") {
+				t.Errorf("Clip(%s) returned the internal response", u)
+			}
+		}
+	})
+
+	t.Run("non-http scheme", func(t *testing.T) {
+		for _, u := range []string{"file:///etc/passwd", "ftp://example.com/x", "gopher://example.com/"} {
+			if _, _, err := Clip(context.Background(), ClipRequest{URL: u}, nil); err == nil || !strings.Contains(err.Error(), "unsupported scheme") {
+				t.Errorf("Clip(%s): err = %v, want unsupported scheme", u, err)
+			}
 		}
 	})
 

@@ -3,12 +3,9 @@ package janitor
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"os"
 	"reflect"
 	"strings"
@@ -361,70 +358,5 @@ func TestLinkChecker_RateLimitedIsNotReported(t *testing.T) {
 	c := newLinkChecker(ExternalLinkOptions{Delay: -1, AllowPrivate: true}, nil)
 	if res := c.checkAll(context.Background(), []string{srv.URL + "/busy"}); len(res) != 0 || len(c.cache) != 0 {
 		t.Fatalf("a 429 must be neither reported nor cached: results=%v cache=%v", res, c.cache)
-	}
-}
-
-func TestIsPublicAddr(t *testing.T) {
-	for addr, want := range map[string]bool{
-		"8.8.8.8":         true,
-		"2606:4700::1111": true,
-		"127.0.0.1":       false,
-		"10.1.2.3":        false,
-		"172.16.0.1":      false,
-		"192.168.1.1":     false,
-		"169.254.169.254": false,
-		"100.100.1.1":     false,
-		"0.0.0.0":         false,
-		"::1":             false,
-		"fd00::1":         false,
-		"fe80::1":         false,
-		"::ffff:10.0.0.1": false,
-		"::ffff:8.8.8.8":  true,
-	} {
-		if got := isPublicAddr(netip.MustParseAddr(addr)); got != want {
-			t.Errorf("isPublicAddr(%s) = %v, want %v", addr, got, want)
-		}
-	}
-}
-
-func TestPublicOnlyDial(t *testing.T) {
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	go func() {
-		for {
-			conn, err := ln.Accept()
-			if err != nil {
-				return
-			}
-			conn.Close()
-		}
-	}()
-	d := &net.Dialer{Timeout: time.Second}
-	addr := ln.Addr().String()
-
-	if _, err := publicOnlyDial(d, nil)(context.Background(), "tcp", addr); !errors.Is(err, errNonPublicAddress) {
-		t.Fatalf("dial %s: err = %v, want errNonPublicAddress", addr, err)
-	}
-	if _, err := publicOnlyDial(d, nil)(context.Background(), "tcp", "localhost:"+strings.Split(addr, ":")[1]); !errors.Is(err, errNonPublicAddress) {
-		t.Fatalf("a hostname resolving to loopback must be refused, got %v", err)
-	}
-	conn, err := publicOnlyDial(d, map[string]bool{addr: true})(context.Background(), "tcp", addr)
-	if err != nil {
-		t.Fatalf("a configured proxy must be reachable: %v", err)
-	}
-	conn.Close()
-}
-
-func TestProxyAddrsFromEnv(t *testing.T) {
-	t.Setenv("HTTP_PROXY", "proxy.internal:3128")
-	t.Setenv("http_proxy", "")
-	t.Setenv("HTTPS_PROXY", "https://secure.internal")
-	t.Setenv("https_proxy", "")
-	got := proxyAddrsFromEnv()
-	if !got["proxy.internal:3128"] || !got["secure.internal:443"] || len(got) != 2 {
-		t.Fatalf("proxyAddrsFromEnv() = %v", got)
 	}
 }

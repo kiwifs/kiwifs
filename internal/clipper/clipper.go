@@ -3,6 +3,7 @@ package clipper
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -11,8 +12,11 @@ import (
 
 	htmltomd "github.com/JohannesKaufmann/html-to-markdown/v2"
 	"github.com/go-shiori/go-readability"
+	"github.com/kiwifs/kiwifs/internal/netguard"
 	yaml "go.yaml.in/yaml/v3"
 )
+
+const maxPageBytes = 20 << 20
 
 // ClipRequest holds parameters for clipping a web page.
 type ClipRequest struct {
@@ -33,12 +37,13 @@ type ClipResult struct {
 // converts to markdown using html-to-markdown, builds frontmatter, and
 // returns the constructed page content and target path.
 //
+// A nil httpClient only reaches public addresses, since the URL usually comes
+// from an API caller or an agent; the CLI passes its own client.
+//
 // Returns (result, markdownContent, error).
 func Clip(ctx context.Context, req ClipRequest, httpClient *http.Client) (ClipResult, string, error) {
 	if httpClient == nil {
-		httpClient = &http.Client{
-			Timeout: 30 * time.Second,
-		}
+		httpClient = netguard.NewClient(30 * time.Second)
 	}
 
 	// Parse and validate URL
@@ -48,6 +53,9 @@ func Clip(ctx context.Context, req ClipRequest, httpClient *http.Client) (ClipRe
 	}
 	if parsedURL.Scheme == "" {
 		parsedURL.Scheme = "https"
+	}
+	if parsedURL.Scheme != "http" && parsedURL.Scheme != "https" {
+		return ClipResult{}, "", fmt.Errorf("invalid URL: unsupported scheme %q", parsedURL.Scheme)
 	}
 
 	// Fetch the page
@@ -68,7 +76,7 @@ func Clip(ctx context.Context, req ClipRequest, httpClient *http.Client) (ClipRe
 	}
 
 	// Extract article content using readability
-	article, err := readability.FromReader(resp.Body, parsedURL)
+	article, err := readability.FromReader(io.LimitReader(resp.Body, maxPageBytes), parsedURL)
 	if err != nil {
 		return ClipResult{}, "", fmt.Errorf("extract article: %w", err)
 	}

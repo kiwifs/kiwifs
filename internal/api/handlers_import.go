@@ -402,7 +402,7 @@ func buildBuiltinSource(req importRequest) (importer.Source, error) {
 		if req.File != "" {
 			return importer.NewCroissant(req.File)
 		}
-		return importer.NewCroissantFromURL(req.URL)
+		return importer.NewCroissantFromURL(req.URL, nil)
 	case "notion":
 		apiKey := req.APIKey
 		if apiKey == "" {

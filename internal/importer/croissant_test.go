@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"github.com/kiwifs/kiwifs/internal/dataview"
 	"github.com/kiwifs/kiwifs/internal/events"
 	"github.com/kiwifs/kiwifs/internal/markdown"
+	"github.com/kiwifs/kiwifs/internal/netguard"
 	"github.com/kiwifs/kiwifs/internal/pipeline"
 	"github.com/kiwifs/kiwifs/internal/search"
 	"github.com/kiwifs/kiwifs/internal/storage"
@@ -475,7 +477,7 @@ func TestCroissantFromURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	src, err := NewCroissantFromURL(srv.URL + "/croissant/download")
+	src, err := NewCroissantFromURL(srv.URL+"/croissant/download", srv.Client())
 	if err != nil {
 		t.Fatalf("NewCroissantFromURL: %v", err)
 	}
@@ -493,8 +495,28 @@ func TestCroissantFromURLReportsHTTPFailure(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if _, err := NewCroissantFromURL(srv.URL); err == nil || !strings.Contains(err.Error(), "404") {
+	if _, err := NewCroissantFromURL(srv.URL, srv.Client()); err == nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("err = %v, want it to report HTTP 404", err)
+	}
+}
+
+func TestCroissantFromURLRefusesInternalAddresses(t *testing.T) {
+	var hit bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hit = true
+	}))
+	defer srv.Close()
+
+	for _, u := range []string{srv.URL, "http://169.254.169.254/latest/meta-data/"} {
+		if _, err := NewCroissantFromURL(u, nil); !errors.Is(err, netguard.ErrNonPublicAddress) {
+			t.Errorf("NewCroissantFromURL(%s): err = %v, want ErrNonPublicAddress", u, err)
+		}
+	}
+	if _, err := NewCroissantFromURL("file:///etc/passwd", nil); err == nil || !strings.Contains(err.Error(), "unsupported scheme") {
+		t.Errorf("file URL: err = %v, want unsupported scheme", err)
+	}
+	if hit {
+		t.Error("the internal server must not be contacted")
 	}
 }
 

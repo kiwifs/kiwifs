@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kiwifs/kiwifs/internal/markdown"
+	"github.com/kiwifs/kiwifs/internal/netguard"
 	"github.com/piprate/json-gold/ld"
 	yaml "go.yaml.in/yaml/v3"
 )
@@ -76,15 +77,21 @@ func NewCroissant(filePath string) (*CroissantSource, error) {
 
 // NewCroissantFromURL fetches Croissant metadata over HTTP, e.g. Kaggle's
 // https://www.kaggle.com/datasets/{owner}/{name}/croissant/download.
-func NewCroissantFromURL(url string) (*CroissantSource, error) {
+// A nil client only reaches public http(s) addresses.
+func NewCroissantFromURL(url string, client *http.Client) (*CroissantSource, error) {
 	req, err := http.NewRequest(http.MethodGet, url, nil)
 	if err != nil {
 		return nil, fmt.Errorf("croissant url: %w", err)
 	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return nil, fmt.Errorf("croissant url: unsupported scheme %q", req.URL.Scheme)
+	}
 	req.Header.Set("Accept", "application/ld+json, application/json;q=0.9")
 	req.Header.Set("User-Agent", "kiwifs-croissant-import")
 
-	client := &http.Client{Timeout: croissantHTTPTimeout}
+	if client == nil {
+		client = netguard.NewClient(croissantHTTPTimeout)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("croissant fetch %s: %w", url, err)
