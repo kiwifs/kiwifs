@@ -849,7 +849,7 @@ func (h *Handlers) ListConnections(c echo.Context) error {
 	if h.connStore == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	return c.JSON(http.StatusOK, h.connStore.List())
+	return c.JSON(http.StatusOK, redactConnections(h.connStore.List()))
 }
 
 // SaveConnection godoc
@@ -881,11 +881,17 @@ func (h *Handlers) SaveConnection(c echo.Context) error {
 	if conn.Name == "" {
 		conn.Name = conn.From
 	}
+	if conn.ID != "" {
+		if stored, ok := h.connStore.Get(conn.ID); ok {
+			conn.DSN = importer.RestoreRedacted(conn.DSN, stored.DSN)
+			conn.URI = importer.RestoreRedacted(conn.URI, stored.URI)
+		}
+	}
 
 	if err := h.connStore.Save(&conn); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	return c.JSON(http.StatusOK, conn)
+	return c.JSON(http.StatusOK, conn.Redacted())
 }
 
 // DeleteConnection godoc
@@ -963,7 +969,15 @@ func (h *Handlers) ToggleSync(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
-	return c.JSON(http.StatusOK, conn)
+	return c.JSON(http.StatusOK, conn.Redacted())
+}
+
+func redactConnections(conns []*importer.ConnectionMeta) []*importer.ConnectionMeta {
+	out := make([]*importer.ConnectionMeta, len(conns))
+	for i, c := range conns {
+		out[i] = c.Redacted()
+	}
+	return out
 }
 
 // SyncStatus godoc
@@ -979,7 +993,7 @@ func (h *Handlers) SyncStatus(c echo.Context) error {
 	if h.connStore == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	return c.JSON(http.StatusOK, h.connStore.ListSyncEnabled())
+	return c.JSON(http.StatusOK, redactConnections(h.connStore.ListSyncEnabled()))
 }
 
 // RunConnection godoc
