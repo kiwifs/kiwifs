@@ -739,7 +739,7 @@ func assetMarkdown(path, name, ct string) string {
 //	@Router			/raw/{filepath} [get]
 func (h *Handlers) ServeRawFile(c echo.Context) error {
 	path := rawParamPath(c)
-	abs, err := storage.GuardPath(h.store.AbsPath(""), path)
+	abs, err := storage.ResolveInRoot(h.store.AbsPath(""), path)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}

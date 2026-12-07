@@ -144,50 +144,84 @@ func normalizeUserPath(userPath string) string {
 	return strings.TrimPrefix(clean, "/")
 }
 
-func (l *Local) guardPath(path string) (string, error) {
-	abs, err := GuardPath(l.root, path)
+// ResolveInRoot is GuardPath with symlinks resolved: the file the path
+// really points at must also be inside root and outside internal
+// directories. Use it before opening a user-supplied path directly.
+func ResolveInRoot(root, userPath string) (string, error) {
+	return resolveInRoot(root, userPath, true)
+}
+
+// resolveInRoot checks where userPath really lands. With followLeaf false
+// only the parent directories are resolved, for operations that act on a
+// symlink itself (rename over it, remove it) rather than on its target.
+// A path that does not exist yet is checked through its nearest existing
+// ancestor; a dangling symlink on the way is refused, since creating
+// through it would write wherever it points.
+func resolveInRoot(root, userPath string, followLeaf bool) (string, error) {
+	abs, err := GuardPath(root, userPath)
 	if err != nil {
 		return "", err
 	}
-	evaluated, err := filepath.EvalSymlinks(abs)
+	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		if os.IsNotExist(err) {
-			return l.guardAncestor(abs)
-		}
 		return "", fmt.Errorf("eval symlinks: %w", err)
 	}
-	rel, err := filepath.Rel(l.root, evaluated)
-	if err != nil || strings.HasPrefix(rel, "..") {
-		return "", fmt.Errorf("path outside root (symlink): %s", path)
-	}
-	return abs, nil
-}
-
-// guardAncestor walks up from abs until it finds an existing ancestor,
-// evaluates its symlinks, and checks that the ancestor is inside root.
-// Used when the target path doesn't exist yet (new file writes).
-func (l *Local) guardAncestor(abs string) (string, error) {
-	dir := abs
-	for {
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
+	check := func(real string) error {
+		rel, err := filepath.Rel(realRoot, real)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return fmt.Errorf("%w: path outside root (symlink): %s", ErrPathDenied, userPath)
 		}
-		dir = parent
-		evaluated, err := filepath.EvalSymlinks(dir)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
+		if hasHiddenComponent(rel) && !userEditableKiwiFiles[filepath.ToSlash(rel)] {
+			return fmt.Errorf("%w: symlink into internal path denied: %s", ErrPathDenied, userPath)
+		}
+		return nil
+	}
+	dangling := func(p string) bool {
+		_, err := os.Lstat(p)
+		return err == nil
+	}
+
+	if followLeaf {
+		real, err := filepath.EvalSymlinks(abs)
+		if err == nil {
+			return abs, check(real)
+		}
+		if !os.IsNotExist(err) {
 			return "", fmt.Errorf("eval symlinks: %w", err)
 		}
-		rel, err := filepath.Rel(l.root, evaluated)
-		if err != nil || strings.HasPrefix(rel, "..") {
-			return "", fmt.Errorf("path outside root (symlink ancestor): %s", abs)
+		if dangling(abs) {
+			return "", fmt.Errorf("%w: dangling symlink: %s", ErrPathDenied, userPath)
 		}
-		return abs, nil
 	}
-	return abs, nil
+	dir, suffix := filepath.Dir(abs), filepath.Base(abs)
+	for {
+		real, err := filepath.EvalSymlinks(dir)
+		if err == nil {
+			return abs, check(filepath.Join(real, suffix))
+		}
+		if !os.IsNotExist(err) {
+			return "", fmt.Errorf("eval symlinks: %w", err)
+		}
+		if dangling(dir) {
+			return "", fmt.Errorf("%w: dangling symlink: %s", ErrPathDenied, userPath)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return abs, nil
+		}
+		suffix = filepath.Join(filepath.Base(dir), suffix)
+		dir = parent
+	}
+}
+
+func (l *Local) guardPath(path string) (string, error) {
+	return resolveInRoot(l.root, path, true)
+}
+
+// guardLink resolves only the parent directories, for writes (which rename
+// over the final path) and deletes (which remove a symlink, not its target).
+func (l *Local) guardLink(path string) (string, error) {
+	return resolveInRoot(l.root, path, false)
 }
 
 func (l *Local) Read(_ context.Context, path string) ([]byte, error) {
@@ -303,7 +337,7 @@ func (l *Local) Write(_ context.Context, path string, content []byte) error {
 }
 
 func (l *Local) Delete(_ context.Context, path string) error {
-	abs, err := l.guardPath(path)
+	abs, err := l.guardLink(path)
 	if err != nil {
 		return err
 	}

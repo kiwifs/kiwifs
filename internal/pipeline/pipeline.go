@@ -535,6 +535,11 @@ func (p *Pipeline) WriteStream(ctx context.Context, path string, body io.Reader,
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	// The spooled path renames straight into AbsPath, bypassing the guard
+	// Store.Write applies, so check the path up front.
+	if _, err := storage.ResolveInRoot(p.Store.AbsPath(""), path); err != nil {
+		return Result{}, err
+	}
 	// Small payload + caller told us the size: avoid all the tempfile
 	// dance and keep the behavior identical to Write().
 	if sizeHint >= 0 && sizeHint <= StreamInMemoryThreshold {
@@ -1409,9 +1414,22 @@ func (p *Pipeline) CreateSymlink(ctx context.Context, path, target, actor string
 	if filepath.IsAbs(target) {
 		return fmt.Errorf("%w: absolute symlink target not allowed", storage.ErrPathDenied)
 	}
+	if _, err := storage.ResolveInRoot(root, path); err != nil {
+		return err
+	}
+	// Resolve the target as it will be followed, through any symlinks
+	// already on the way, so a chain of in-root links cannot point out of
+	// root or into .kiwi/.git.
 	resolved := filepath.Clean(filepath.Join(filepath.Dir(abs), target))
-	if rel, err := filepath.Rel(root, resolved); err != nil || strings.HasPrefix(rel, "..") {
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return fmt.Errorf("%w: symlink target escapes root", storage.ErrPathDenied)
+	}
+	if _, err := storage.ResolveInRoot(root, filepath.ToSlash(rel)); err != nil {
+		return fmt.Errorf("%w: symlink target not allowed", storage.ErrPathDenied)
+	}
+	if err := checkLinkTarget(root, filepath.Dir(abs), target); err != nil {
+		return err
 	}
 
 	p.writeMu.Lock()
@@ -1429,6 +1447,59 @@ func (p *Pipeline) CreateSymlink(ctx context.Context, path, target, actor string
 	}
 	p.commitAndTrack(ctx, path, actor)
 	p.broadcast(events.Event{Op: "write", Path: path, Actor: actor})
+	return nil
+}
+
+// checkLinkTarget follows target from dir one component at a time, as the
+// kernel will, so "up/.." through a symlinked "up" is resolved where it
+// really lands rather than cleaned away lexically.
+func checkLinkTarget(root, dir, target string) error {
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return err
+	}
+	// Missing parent directories are created as plain directories later, so
+	// resolve the nearest existing one and append the rest.
+	cur, missing := dir, ""
+	for {
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			cur = filepath.Join(real, missing)
+			break
+		}
+		parent := filepath.Dir(cur)
+		if !os.IsNotExist(err) || parent == cur {
+			return fmt.Errorf("%w: symlink parent: %v", storage.ErrPathDenied, err)
+		}
+		missing = filepath.Join(filepath.Base(cur), missing)
+		cur = parent
+	}
+	for _, part := range strings.Split(filepath.ToSlash(target), "/") {
+		switch part {
+		case "", ".":
+			continue
+		case "..":
+			cur = filepath.Dir(cur)
+			continue
+		}
+		next := filepath.Join(cur, part)
+		if info, err := os.Lstat(next); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			if next, err = filepath.EvalSymlinks(next); err != nil {
+				return fmt.Errorf("%w: symlink target goes through a dangling link", storage.ErrPathDenied)
+			}
+		}
+		cur = next
+	}
+	rel, err := filepath.Rel(realRoot, cur)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%w: symlink target escapes root", storage.ErrPathDenied)
+	}
+	if rel == "." {
+		return nil
+	}
+	if _, err := storage.ResolveInRoot(root, filepath.ToSlash(rel)); err != nil {
+		return fmt.Errorf("%w: symlink target not allowed", storage.ErrPathDenied)
+	}
 	return nil
 }
 

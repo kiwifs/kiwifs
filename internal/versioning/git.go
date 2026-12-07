@@ -393,6 +393,9 @@ func (g *Git) Show(ctx context.Context, path, hash string) ([]byte, error) {
 	if strings.ContainsAny(path, "\n\r:") {
 		return nil, fmt.Errorf("invalid path: must not contain newlines or colons")
 	}
+	if !ValidRef(hash) {
+		return nil, ErrInvalidRef
+	}
 	out, err := g.output(ctx, "git", "show", fmt.Sprintf("%s:%s", hash, path))
 	if err != nil {
 		return nil, err
@@ -401,11 +404,17 @@ func (g *Git) Show(ctx context.Context, path, hash string) ([]byte, error) {
 }
 
 func (g *Git) Diff(ctx context.Context, path, fromHash, toHash string) (string, error) {
+	if !ValidRef(fromHash) || !ValidRef(toHash) {
+		return "", ErrInvalidRef
+	}
 	return g.output(ctx, "git", "diff", fromHash, toHash, "--", path)
 }
 
 // WordDiff returns a word-level diff using git's porcelain word-diff format.
 func (g *Git) WordDiff(ctx context.Context, path, fromHash, toHash string) (string, error) {
+	if !ValidRef(fromHash) || !ValidRef(toHash) {
+		return "", ErrInvalidRef
+	}
 	return g.output(ctx, "git", "diff", "--word-diff=plain", fromHash, toHash, "--", path)
 }
 
