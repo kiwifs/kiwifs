@@ -99,6 +99,9 @@ func (h *Handlers) Import(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "from is required")
 	}
 
+	if err := h.confineSourcePaths(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(req)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -176,6 +179,22 @@ func (h *Handlers) Import(c echo.Context) error {
 		Archived: stats.Archived,
 		Errors:   stats.Errors,
 	})
+}
+
+// confineSourcePaths keeps file-based sources inside the knowledge base;
+// files from elsewhere arrive through /import/upload or the CLI.
+func (h *Handlers) confineSourcePaths(ir *importRequest) error {
+	for _, p := range []*string{&ir.File, &ir.Path, &ir.DB} {
+		if *p == "" {
+			continue
+		}
+		resolved, err := importer.ResolveWithinRoot(h.root, *p)
+		if err != nil {
+			return err
+		}
+		*p = resolved
+	}
+	return nil
 }
 
 func coalesce(ss ...string) string {
@@ -665,6 +684,9 @@ func (h *Handlers) ImportPreview(c echo.Context) error {
 	ir.FieldMappings = req.FieldMappings
 	ir.Limit = limit
 
+	if err := h.confineSourcePaths(&ir); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(ir)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -705,6 +727,9 @@ func (h *Handlers) ImportInferFields(c echo.Context) error {
 	}
 
 	ir := previewToImportRequest(req)
+	if err := h.confineSourcePaths(&ir); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(ir)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())

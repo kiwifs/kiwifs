@@ -44,6 +44,11 @@ func (h *Handlers) Ingest(c echo.Context) error {
 	if !importer.IsMarkItDownFormat(ext) {
 		return echo.NewHTTPError(http.StatusBadRequest, "unsupported file format: "+ext)
 	}
+	file, err := importer.ResolveWithinRoot(h.root, req.File)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	req.File = file
 
 	if req.SplitMode == "" {
 		req.SplitMode = "single"

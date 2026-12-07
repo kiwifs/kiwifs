@@ -460,6 +460,16 @@ GET    /api/kiwi/export                    → export to JSONL/CSV stream
 POST   /api/kiwi/assets                    → upload binary asset (images, PDFs)
 ```
 
+File-based sources (`file`, `path`, `db`) given to `/import`, `/import/preview`,
+`/import/infer-fields`, `/ingest` and the served MCP import tools must resolve
+inside the knowledge base and not under a dot-directory such as `.kiwi`.
+Relative paths are taken from the root. Upload files from elsewhere with
+`POST /api/kiwi/import/upload`, or use `kiwifs import` on the server.
+
+`POST /api/kiwi/clip` and Croissant imports by `url` only fetch public
+addresses: loopback, private, link-local (including cloud metadata) and other
+internal ranges are refused, on every redirect too.
+
 ---
 
 ## Headers

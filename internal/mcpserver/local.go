@@ -53,6 +53,9 @@ type LocalBackend struct {
 	once     sync.Once
 	err      error
 	ownStack bool
+	// confineFiles keeps file paths given to import tools inside root. Set
+	// when MCP is served over HTTP; stdio MCP runs as the local user.
+	confineFiles bool
 }
 
 func NewLocalBackend(root string) *LocalBackend {
@@ -62,7 +65,7 @@ func NewLocalBackend(root string) *LocalBackend {
 // NewStackBackend returns an MCP backend backed by an existing bootstrap.Stack.
 // The caller retains stack lifetime; Close is a no-op.
 func NewStackBackend(stack *bootstrap.Stack) Backend {
-	b := &LocalBackend{root: stack.Root, stack: stack, ownStack: false}
+	b := &LocalBackend{root: stack.Root, stack: stack, ownStack: false, confineFiles: true}
 	b.once.Do(func() {
 		if sq, ok := stack.Searcher.(*search.SQLite); ok {
 			b.dvExec = dataview.NewExecutor(sq.ReadDB())

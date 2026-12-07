@@ -27,8 +27,11 @@ func postImportJSON(t *testing.T, s *Server, route string, body any) *httptest.R
 }
 
 func TestImportPreviewMarkdownUsesPath(t *testing.T) {
-	s, _ := buildSQLiteTestServer(t)
-	dir := t.TempDir()
+	s, root := buildSQLiteTestServer(t)
+	dir := filepath.Join(root, "incoming")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(dir, "note.md"), []byte("---\nstatus: open\n---\n\n# Note\n\nHello.\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -51,8 +54,8 @@ func TestImportPreviewMarkdownUsesPath(t *testing.T) {
 }
 
 func TestImportPreviewObsidianVault(t *testing.T) {
-	s, _ := buildSQLiteTestServer(t)
-	vault := t.TempDir()
+	s, root := buildSQLiteTestServer(t)
+	vault := filepath.Join(root, "vault")
 	if err := os.MkdirAll(filepath.Join(vault, ".obsidian"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -86,9 +89,8 @@ func TestImportPreviewObsidianVault(t *testing.T) {
 }
 
 func TestImportPreviewSQLiteUsesQuery(t *testing.T) {
-	s, _ := buildSQLiteTestServer(t)
-	dbPath := filepath.Join(t.TempDir(), "data.db")
-	db, err := sql.Open("sqlite", dbPath)
+	s, root := buildSQLiteTestServer(t)
+	db, err := sql.Open("sqlite", filepath.Join(root, "data.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,7 @@ func TestImportPreviewSQLiteUsesQuery(t *testing.T) {
 
 	rec := postImportJSON(t, s, "preview", map[string]any{
 		"from":  "sqlite",
-		"db":    dbPath,
+		"db":    "data.db",
 		"query": "SELECT key, title FROM issues WHERE key = 'A-2'",
 	})
 	if rec.Code != http.StatusOK {
@@ -111,5 +113,60 @@ func TestImportPreviewSQLiteUsesQuery(t *testing.T) {
 	}
 	if len(resp.Records) != 1 {
 		t.Fatalf("records = %d, want 1: %s", len(resp.Records), rec.Body.String())
+	}
+}
+
+func TestImportRefusesFilesOutsideRoot(t *testing.T) {
+	s, root := buildSQLiteTestServer(t)
+	outside := filepath.Join(t.TempDir(), "secret.csv")
+	if err := os.WriteFile(outside, []byte("key,value\nAWS_SECRET,hunter2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link.csv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".kiwi"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".kiwi", "keys.csv"), []byte("key\nsecret\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	bodies := []map[string]any{
+		{"from": "csv", "file": outside},
+		{"from": "csv", "file": "../" + filepath.Base(filepath.Dir(outside)) + "/secret.csv"},
+		{"from": "csv", "file": "link.csv"},
+		{"from": "csv", "file": ".kiwi/keys.csv"},
+		{"from": "json", "file": "/etc/passwd"},
+		{"from": "sqlite", "db": outside, "query": "SELECT 1"},
+		{"from": "markdown", "path": filepath.Dir(outside)},
+	}
+	for _, body := range bodies {
+		body["prefix"] = "leak"
+		for _, route := range []string{"preview", "infer-fields"} {
+			rec := postImportJSON(t, s, route, body)
+			if rec.Code != http.StatusBadRequest || strings.Contains(rec.Body.String(), "hunter2") {
+				t.Errorf("%s %v: status %d: %s", route, body, rec.Code, rec.Body.String())
+			}
+		}
+		raw, _ := json.Marshal(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/kiwi/import", strings.NewReader(string(raw)))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.echo.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("import %v: status %d: %s", body, rec.Code, rec.Body.String())
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "leak")); err == nil {
+		t.Fatal("an import from outside the root wrote pages")
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/kiwi/ingest", strings.NewReader(`{"file":"`+filepath.Join(filepath.Dir(outside), "report.pdf")+`"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	s.echo.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "inside the knowledge base") {
+		t.Fatalf("ingest outside root: status %d: %s", rec.Code, rec.Body.String())
 	}
 }
