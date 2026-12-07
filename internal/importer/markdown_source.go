@@ -147,9 +147,10 @@ func (s *MarkdownSource) walkDir() error {
 				fm:      fm,
 			})
 		} else if !s.opts.SkipAssets && isAssetFile(path) {
+			// Keep the asset's own path so the documents' links still resolve.
 			s.assets = append(s.assets, mdAsset{
 				srcPath: path,
-				relDest: filepath.Join("assets", filepath.Base(path)),
+				relDest: rel,
 			})
 		}
 
@@ -193,18 +194,17 @@ func (s *MarkdownSource) Stream(ctx context.Context) (<-chan Record, <-chan erro
 				return
 			}
 		}
+
+		for i, a := range s.assets {
+			if !sendAsset(ctx, records, fmt.Sprintf("markdown:%s:asset:%d", name, i), s.path, name, a.srcPath, a.relDest) {
+				return
+			}
+		}
 	}()
 	return records, errs
 }
 
 func (s *MarkdownSource) Close() error { return nil }
-
-// Assets returns the list of non-markdown files found that should be copied
-// to the assets/ folder. The caller (importer.Run or a wrapper) can use this
-// to copy assets after the import completes.
-func (s *MarkdownSource) Assets() []mdAsset {
-	return s.assets
-}
 
 func isAssetFile(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))

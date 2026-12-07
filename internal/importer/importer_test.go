@@ -653,8 +653,12 @@ Here is an embed: ![[image.png]]
 		}
 	}
 
-	if len(recs) != 1 {
-		t.Fatalf("got %d records, want 1", len(recs))
+	// The note, then the attachment as a binary record.
+	if len(recs) != 2 {
+		t.Fatalf("got %d records, want 2", len(recs))
+	}
+	if data, _ := recs[1].Fields["_binary_data"].([]byte); recs[1].PrimaryKey != "assets/image.png" || string(data) != "fakepng" {
+		t.Fatalf("attachment record = %s %q", recs[1].PrimaryKey, data)
 	}
 
 	raw, ok := recs[0].Fields["_raw_content"].(string)
@@ -668,7 +672,8 @@ Here is an embed: ![[image.png]]
 	if !strings.Contains(raw, "[[page-name|alias]]") {
 		t.Fatalf("aliased wiki-link not rewritten: %s", raw)
 	}
-	if !strings.Contains(raw, "![image](assets/image.png)") {
+	// The note is in notes/, the attachment in assets/ at the import root.
+	if !strings.Contains(raw, "![image](../assets/image.png)") {
 		t.Fatalf("embed not rewritten: %s", raw)
 	}
 }
@@ -887,6 +892,34 @@ This is an advanced topic.
 	s2 := string(content2)
 	if !strings.Contains(s2, "# Advanced Guide") {
 		t.Fatalf("missing body in nested file: %s", s2)
+	}
+}
+
+func TestMarkdownImportCopiesLinkedImages(t *testing.T) {
+	docsDir := t.TempDir()
+	os.MkdirAll(filepath.Join(docsDir, "img"), 0755)
+	os.WriteFile(filepath.Join(docsDir, "guide.md"), []byte("# Guide\n\n![Diagram](img/diagram.png)\n"), 0644)
+	os.WriteFile(filepath.Join(docsDir, "img", "diagram.png"), []byte("fakepng"), 0644)
+
+	src, err := NewMarkdown(docsDir, MarkdownOpts{})
+	if err != nil {
+		t.Fatalf("new markdown: %v", err)
+	}
+	defer src.Close()
+
+	pipe, store := testPipeline(t)
+	ctx := context.Background()
+	if _, err := Run(ctx, src, pipe, Options{Actor: "test"}); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+
+	// The image keeps its path, so the guide's link still resolves.
+	data, err := store.Read(ctx, filepath.Base(docsDir)+"/img/diagram.png")
+	if err != nil {
+		t.Fatalf("image not imported: %v", err)
+	}
+	if string(data) != "fakepng" {
+		t.Fatalf("image content = %q", data)
 	}
 }
 
