@@ -481,7 +481,7 @@ func TestAppendMetadataArgs(t *testing.T) {
 
 func TestAppendBibliographyArgs(t *testing.T) {
 	t.Run("no bibliography", func(t *testing.T) {
-		args := appendBibliographyArgs(nil, ExportOpts{}, "/nonexistent")
+		args, _ := appendBibliographyArgs(nil, ExportOpts{}, "/nonexistent")
 		if len(args) != 0 {
 			t.Error("no bib should produce no args")
 		}
@@ -492,7 +492,7 @@ func TestAppendBibliographyArgs(t *testing.T) {
 		bibPath := filepath.Join(dir, "refs.bib")
 		os.WriteFile(bibPath, []byte("@article{test, title={Test}}"), 0644)
 
-		args := appendBibliographyArgs(nil, ExportOpts{Bibliography: bibPath}, dir)
+		args, _ := appendBibliographyArgs(nil, ExportOpts{Bibliography: bibPath}, dir)
 
 		hasCiteproc := false
 		hasBib := false
@@ -516,7 +516,7 @@ func TestAppendBibliographyArgs(t *testing.T) {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "refs.bib"), []byte("@article{a, title={A}}"), 0644)
 
-		args := appendBibliographyArgs(nil, ExportOpts{}, dir)
+		args, _ := appendBibliographyArgs(nil, ExportOpts{}, dir)
 		hasBib := false
 		for _, a := range args {
 			if strings.Contains(a, "refs.bib") {
@@ -534,7 +534,7 @@ func TestAppendBibliographyArgs(t *testing.T) {
 		os.MkdirAll(refsDir, 0755)
 		os.WriteFile(filepath.Join(refsDir, "refs.bib"), []byte("@article{a, title={A}}"), 0644)
 
-		args := appendBibliographyArgs(nil, ExportOpts{}, dir)
+		args, _ := appendBibliographyArgs(nil, ExportOpts{}, dir)
 		hasBib := false
 		for _, a := range args {
 			if strings.Contains(a, "refs.bib") {
@@ -551,7 +551,7 @@ func TestAppendBibliographyArgs(t *testing.T) {
 		bibPath := filepath.Join(dir, "my.bib")
 		os.WriteFile(bibPath, []byte("@article{a, title={A}}"), 0644)
 
-		args := appendBibliographyArgs(nil, ExportOpts{Bibliography: "my.bib"}, dir)
+		args, _ := appendBibliographyArgs(nil, ExportOpts{Bibliography: "my.bib"}, dir)
 		for _, a := range args {
 			if strings.HasPrefix(a, "--bibliography=") {
 				path := strings.TrimPrefix(a, "--bibliography=")

@@ -65,7 +65,7 @@ type ExportOpts struct {
 	// CrossRef enables pandoc-crossref for numbered figures/tables/equations.
 	CrossRef bool
 
-	// PDFEngine selects the PDF engine for Pandoc (typst, xelatex, weasyprint).
+	// PDFEngine selects the PDF engine for Pandoc (typst, xelatex, pdflatex, lualatex, tectonic).
 	// Empty defaults to "typst" if available, then "xelatex".
 	PDFEngine string
 

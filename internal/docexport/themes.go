@@ -92,7 +92,7 @@ func resolveCSLStyle(style string, root string) string {
 		filepath.Join(root, style+".csl"),
 		filepath.Join(root, ".kiwi", "references", style),
 	} {
-		if _, err := os.Stat(candidate); err == nil {
+		if _, err := resolveExportFile(root, candidate); err == nil {
 			return candidate
 		}
 	}

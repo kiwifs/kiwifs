@@ -32,6 +32,9 @@ func (e *PDFExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResul
 
 	// Determine PDF engine.
 	engine := opts.PDFEngine
+	if engine != "" && !pdfEngines[engine] {
+		return nil, fmt.Errorf("unsupported pdf_engine %q: use typst, xelatex, pdflatex, lualatex or tectonic", engine)
+	}
 	if engine == "" {
 		// Prefer typst (lighter weight, faster), fall back to xelatex.
 		if IsAvailable("typst") {
@@ -58,9 +61,11 @@ func (e *PDFExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResul
 
 	outputPath := filepath.Join(tmpDir, "output.pdf")
 
-	// Build Pandoc command.
+	// Build Pandoc command. Raw LaTeX/typst in a page would let it read any
+	// file the engine can (\input{/etc/passwd}), so pages are plain markdown.
 	args := []string{
 		inputPath,
+		"--from=markdown-raw_tex-raw_attribute",
 		"-o", outputPath,
 		"--pdf-engine=" + engine,
 		"--standalone",
@@ -75,7 +80,10 @@ func (e *PDFExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResul
 	args = appendMetadataArgs(args, metadata, opts.Metadata)
 
 	// Bibliography support.
-	args = appendBibliographyArgs(args, opts, e.root)
+	args, err = appendBibliographyArgs(args, opts, e.root)
+	if err != nil {
+		return nil, err
+	}
 
 	// Cross-reference support.
 	if opts.CrossRef && IsAvailable("pandoc-crossref") {
@@ -142,10 +150,23 @@ func appendMetadataArgs(args []string, fromFile map[string]string, fromOpts map[
 	return args
 }
 
+// pdfEngines are the engines a request may pick. HTML-based engines
+// (weasyprint, wkhtmltopdf, prince) are left out: they follow file:// and
+// attachment links in the page and would embed local files.
+var pdfEngines = map[string]bool{
+	"typst": true, "xelatex": true, "pdflatex": true, "lualatex": true, "tectonic": true,
+}
+
 // appendBibliographyArgs adds bibliography and CSL arguments if configured.
-func appendBibliographyArgs(args []string, opts ExportOpts, root string) []string {
+func appendBibliographyArgs(args []string, opts ExportOpts, root string) ([]string, error) {
 	bib := opts.Bibliography
-	if bib == "" {
+	if bib != "" {
+		resolved, err := resolveExportFile(root, bib)
+		if err != nil {
+			return nil, fmt.Errorf("bibliography: %w", err)
+		}
+		bib = resolved
+	} else {
 		// Auto-detect bibliography files.
 		for _, candidate := range []string{
 			filepath.Join(root, ".kiwi", "references", "refs.bib"),
@@ -153,17 +174,15 @@ func appendBibliographyArgs(args []string, opts ExportOpts, root string) []strin
 			filepath.Join(root, "refs.bib"),
 			filepath.Join(root, "references.bib"),
 		} {
-			if _, err := os.Stat(candidate); err == nil {
-				bib = candidate
+			if resolved, err := resolveExportFile(root, candidate); err == nil {
+				bib = resolved
 				break
 			}
 		}
-	} else if !filepath.IsAbs(bib) {
-		bib = filepath.Join(root, bib)
 	}
 
 	if bib == "" {
-		return args
+		return args, nil
 	}
 
 	args = append(args, "--citeproc", "--bibliography="+bib)
@@ -174,7 +193,7 @@ func appendBibliographyArgs(args []string, opts ExportOpts, root string) []strin
 		args = append(args, "--csl="+csl)
 	}
 
-	return args
+	return args, nil
 }
 
 // suggestFilename generates a download filename from the input path.

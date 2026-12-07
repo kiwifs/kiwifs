@@ -2611,6 +2611,10 @@ func handleExportDocument(b Backend) server.ToolHandlerFunc {
 		if path == "" {
 			return mcp.NewToolResultError("path is required (file or directory to export)"), nil
 		}
+		path, err = docexport.CleanInputPath(lb.root, path)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		theme, _ := args["theme"].(string)
 		selfContained, _ := args["self_contained"].(bool)
