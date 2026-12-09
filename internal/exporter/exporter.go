@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
@@ -17,9 +18,11 @@ import (
 	"github.com/kiwifs/kiwifs/internal/vectorstore"
 )
 
+var errLimitReached = errors.New("export limit reached")
+
 // Options controls the export behaviour.
 type Options struct {
-	Format            string   // "jsonl" | "csv"
+	Format            string   // "jsonl" | "csv" | "parquet"
 	PathPrefix        string   // scope to a subdirectory
 	Columns           []string // frontmatter fields (CSV mode)
 	IncludeContent    bool
@@ -69,8 +72,12 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 		return 0, fmt.Errorf("output writer is required")
 	}
 
-	if opts.Format == "parquet" {
+	switch opts.Format {
+	case "parquet":
 		return ExportParquet(ctx, store, searcher, opts.Output, opts)
+	case "jsonl", "csv":
+	default:
+		return 0, fmt.Errorf("unsupported export format %q (expected jsonl, csv, or parquet)", opts.Format)
 	}
 
 	var bq backlinkQuerier
@@ -81,12 +88,16 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 	count := 0
 	var csvWriter *csv.Writer
 	var csvHeaders []string
+	autoCSV := opts.Format == "csv" && len(opts.Columns) == 0
+	var autoRows []csvRow
 
 	if opts.Format == "csv" {
 		csvWriter = csv.NewWriter(opts.Output)
 		if len(opts.Columns) > 0 {
 			csvHeaders = append([]string{"path"}, opts.Columns...)
-			csvWriter.Write(csvHeaders)
+			if err := csvWriter.Write(csvHeaders); err != nil {
+				return 0, err
+			}
 		}
 	}
 
@@ -94,10 +105,14 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if opts.Limit > 0 && count >= opts.Limit {
-			return nil
+		seen := count
+		if autoCSV {
+			seen = len(autoRows)
 		}
-		if opts.PathPrefix != "" && !strings.HasPrefix(e.Path, opts.PathPrefix) {
+		if opts.Limit > 0 && seen >= opts.Limit {
+			return errLimitReached
+		}
+		if opts.PathPrefix != "" && !pathUnderPrefix(e.Path, opts.PathPrefix) {
 			return nil
 		}
 
@@ -112,82 +127,127 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 			fm = map[string]any{}
 		}
 
-		body := markdown.BodyAfterFrontmatter(content)
-		wordCount := len(strings.Fields(body))
-
-		rec := Record{
-			Path:        e.Path,
-			Frontmatter: fm,
-			WordCount:   wordCount,
-		}
-
-		if opts.IncludeContent {
-			rec.Content = string(content)
-		}
-
-		if opts.IncludeLinks {
-			rec.LinksOut = links.Extract(content)
-			if bq != nil {
-				entries, err := bq.Backlinks(ctx, e.Path)
-				if err == nil {
-					for _, en := range entries {
-						rec.LinksIn = append(rec.LinksIn, en.Path)
-					}
-				}
+		if autoCSV {
+			autoRows = append(autoRows, csvRow{path: e.Path, fm: fm})
+			if opts.Limit > 0 && len(autoRows) >= opts.Limit {
+				return errLimitReached
 			}
-		}
-
-		if opts.IncludeEmbeddings && vecs != nil {
-			chunks, err := vecs.GetVectors(ctx, e.Path)
-			if err == nil && len(chunks) > 0 {
-				for _, c := range chunks {
-					rec.Embeddings = append(rec.Embeddings, EmbChunk{
-						ChunkIdx: c.ChunkIdx,
-						Text:     c.Text,
-						Vector:   c.Vector,
-					})
-				}
-			}
+			return nil
 		}
 
 		switch opts.Format {
 		case "jsonl":
+			body := markdown.BodyAfterFrontmatter(content)
+			wordCount := len(strings.Fields(body))
+
+			rec := Record{
+				Path:        e.Path,
+				Frontmatter: fm,
+				WordCount:   wordCount,
+			}
+
+			if opts.IncludeContent {
+				rec.Content = string(content)
+			}
+
+			if opts.IncludeLinks {
+				rec.LinksOut = links.Extract(content)
+				if bq != nil {
+					entries, err := bq.Backlinks(ctx, e.Path)
+					if err == nil {
+						for _, en := range entries {
+							rec.LinksIn = append(rec.LinksIn, en.Path)
+						}
+					}
+				}
+			}
+
+			if opts.IncludeEmbeddings && vecs != nil {
+				chunks, err := vecs.GetVectors(ctx, e.Path)
+				if err == nil && len(chunks) > 0 {
+					for _, c := range chunks {
+						rec.Embeddings = append(rec.Embeddings, EmbChunk{
+							ChunkIdx: c.ChunkIdx,
+							Text:     c.Text,
+							Vector:   c.Vector,
+						})
+					}
+				}
+			}
+
 			data, err := json.Marshal(rec)
 			if err != nil {
 				return nil
 			}
-			opts.Output.Write(data)
-			opts.Output.Write([]byte("\n"))
+			if _, err := opts.Output.Write(data); err != nil {
+				return err
+			}
+			if _, err := opts.Output.Write([]byte("\n")); err != nil {
+				return err
+			}
 
 		case "csv":
-			if csvHeaders == nil {
-				csvHeaders = autoDetectColumns(fm)
-				csvWriter.Write(csvHeaders)
-			}
 			row := make([]string, len(csvHeaders))
 			row[0] = e.Path
 			for i, col := range csvHeaders[1:] {
 				row[i+1] = flattenValue(getNestedField(fm, col))
 			}
-			csvWriter.Write(row)
+			if err := csvWriter.Write(row); err != nil {
+				return err
+			}
 		}
 
 		count++
+		if opts.Limit > 0 && count >= opts.Limit {
+			return errLimitReached
+		}
 		return nil
 	})
+	if errors.Is(err, errLimitReached) {
+		err = nil
+	}
+
+	if err == nil && autoCSV && len(autoRows) > 0 {
+		// Compute the union of frontmatter keys across all exported files so
+		// columns absent from the first file are not silently dropped.
+		csvHeaders = autoDetectColumns(autoRows)
+		if werr := csvWriter.Write(csvHeaders); werr != nil {
+			err = werr
+		}
+		for _, r := range autoRows {
+			if err != nil {
+				break
+			}
+			row := make([]string, len(csvHeaders))
+			row[0] = r.path
+			for i, col := range csvHeaders[1:] {
+				row[i+1] = flattenValue(getNestedField(r.fm, col))
+			}
+			if werr := csvWriter.Write(row); werr != nil {
+				err = werr
+				break
+			}
+			count++
+		}
+	}
 
 	if csvWriter != nil {
 		csvWriter.Flush()
+		if flushErr := csvWriter.Error(); flushErr != nil && err == nil {
+			err = flushErr
+		}
 	}
 
-	if opts.IncludeEmbeddings && opts.SchemaWriter != nil {
-		writeSchema(opts, count)
+	if err == nil && opts.IncludeEmbeddings && opts.SchemaWriter != nil {
+		if serr := writeSchema(opts, count); serr != nil {
+			return count, serr
+		}
 	}
 
 	return count, err
 }
 
-func writeSchema(opts Options, recordCount int) {
+func writeSchema(opts Options, recordCount int) error {
 	model := opts.EmbeddingModel
 	if model == "" {
 		model = "all-MiniLM-L6-v2"
@@ -219,22 +279,35 @@ func writeSchema(opts Options, recordCount int) {
 	}
 	data, err := json.MarshalIndent(schema, "", "  ")
 	if err != nil {
-		return
+		return err
 	}
-	opts.SchemaWriter.Write(data)
-	opts.SchemaWriter.Write([]byte("\n"))
+	if _, err := opts.SchemaWriter.Write(data); err != nil {
+		return err
+	}
+	_, err = opts.SchemaWriter.Write([]byte("\n"))
+	return err
 }
 
-func autoDetectColumns(fm map[string]any) []string {
-	cols := []string{"path"}
-	keys := make([]string, 0, len(fm))
-	for k := range fm {
-		if !strings.HasPrefix(k, "_") {
-			keys = append(keys, k)
+type csvRow struct {
+	path string
+	fm   map[string]any
+}
+
+func autoDetectColumns(rows []csvRow) []string {
+	seen := make(map[string]struct{})
+	for _, r := range rows {
+		for k := range r.fm {
+			if !strings.HasPrefix(k, "_") {
+				seen[k] = struct{}{}
+			}
 		}
 	}
+	keys := make([]string, 0, len(seen))
+	for k := range seen {
+		keys = append(keys, k)
+	}
 	sort.Strings(keys)
-	return append(cols, keys...)
+	return append([]string{"path"}, keys...)
 }
 
 func getNestedField(fm map[string]any, key string) any {
