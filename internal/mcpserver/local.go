@@ -188,11 +188,12 @@ func (b *LocalBackend) Changes(ctx context.Context, since string, limit int) (*C
 		}
 	}
 
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	var args []string
 	if since != "" {
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
 	} else {
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("-%d", limit)}
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = b.root
@@ -216,7 +217,7 @@ func (b *LocalBackend) Changes(ctx context.Context, since string, limit int) (*C
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 4)
+		parts := strings.SplitN(line, "\x1f", 4)
 		if len(parts) < 4 {
 			continue
 		}
@@ -1887,7 +1888,8 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 
 	sinceArg := "--since=" + parsePeriod(period)
 
-	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H|%an|%at", sinceArg)
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
+	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H%x1f%an%x1f%at", sinceArg)
 	cmd.Dir = b.root
 	out, err := cmd.Output()
 	if err != nil {
@@ -1908,8 +1910,8 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 		if line == "" {
 			continue
 		}
-		if strings.Contains(line, "|") && !strings.Contains(line, "\t") {
-			parts := strings.SplitN(line, "|", 3)
+		if strings.Contains(line, "\x1f") && !strings.Contains(line, "\t") {
+			parts := strings.SplitN(line, "\x1f", 3)
 			if len(parts) >= 3 {
 				currentAuthor = parts[1]
 				ts, _ := strconv.ParseInt(parts[2], 10, 64)
@@ -2246,9 +2248,10 @@ func (b *LocalBackend) Timeline(ctx context.Context, limit, offset int, actor, e
 	}
 
 	// Run git log with --name-status to get files changed in each commit
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	args := []string{
 		"log",
-		"--pretty=format:COMMIT:%H|%aI|%an|%s",
+		"--pretty=format:COMMIT:%H%x1f%aI%x1f%an%x1f%s",
 		"--name-status",
 		"-n", strconv.Itoa(fetchLimit),
 		"--",
@@ -2309,8 +2312,8 @@ func (b *LocalBackend) parseTimelineLog(output, actorFilter, typeFilter, pathPre
 
 		// Check if this is a commit line
 		if strings.HasPrefix(line, "COMMIT:") {
-			// Parse commit header: COMMIT:<hash>|<timestamp>|<author>|<subject>
-			parts := strings.SplitN(line[7:], "|", 4)
+			// Parse commit header: COMMIT:<hash>\x1f<timestamp>\x1f<author>\x1f<subject>
+			parts := strings.SplitN(line[7:], "\x1f", 4)
 			if len(parts) < 4 {
 				continue
 			}

@@ -90,14 +90,15 @@ func (h *Handlers) Changes(c echo.Context) error {
 }
 
 func (h *Handlers) queryChanges(c echo.Context, since string, limit int) ([]changeEntry, string, error) {
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	var args []string
 	if since != "" {
 		if !isHexHash(since) {
 			return nil, "", echo.NewHTTPError(http.StatusBadRequest, "unknown sequence")
 		}
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
 	} else {
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("-%d", limit)}
 	}
 
 	ctx := c.Request().Context()
@@ -121,7 +122,7 @@ func (h *Handlers) queryChanges(c echo.Context, since string, limit int) ([]chan
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 4)
+		parts := strings.SplitN(line, "\x1f", 4)
 		if len(parts) < 4 {
 			continue
 		}
