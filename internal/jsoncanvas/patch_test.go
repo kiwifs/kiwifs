@@ -137,3 +137,28 @@ func TestApplyPatch_MultipleBatch(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", res)
 	}
 }
+
+func TestApplyPatch_RejectsNullUpdatePayload(t *testing.T) {
+	doc := []byte(`{"nodes":[{"id":"n1","type":"text"}],"edges":[{"id":"e1","fromNode":"n1","toNode":"n1"}]}`)
+
+	if _, _, err := ApplyPatch(doc, []PatchOp{{Op: "update_node", ID: "n1", Node: json.RawMessage(`null`)}}); err == nil {
+		t.Fatal("expected error for update_node with null payload")
+	}
+	if _, _, err := ApplyPatch(doc, []PatchOp{{Op: "update_edge", ID: "e1", Edge: json.RawMessage(`null`)}}); err == nil {
+		t.Fatal("expected error for update_edge with null payload")
+	}
+}
+
+func TestApplyPatch_OutputsNonNullArrays(t *testing.T) {
+	doc := []byte(`{"nodes":[]}`)
+	out, _, err := ApplyPatch(doc, []PatchOp{{
+		Op:   "add_node",
+		Node: json.RawMessage(`{"id":"n1","type":"text"}`),
+	}})
+	if err != nil {
+		t.Fatalf("add_node: %v", err)
+	}
+	if err := Validate(out); err != nil {
+		t.Fatalf("patched output failed Validate: %v\n%s", err, out)
+	}
+}
