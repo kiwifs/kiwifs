@@ -99,7 +99,10 @@ func (s *ObsidianSource) walk() error {
 		}
 
 		body := markdown.BodyAfterFrontmatter(data)
-		body = rewriteObsidianSyntax(body)
+		// Attachments are written to assets/ at the import root, so embeds
+		// point there from the note's own folder.
+		depth := strings.Count(filepath.ToSlash(rel), "/")
+		body = rewriteObsidianSyntax(body, strings.Repeat("../", depth)+"assets/")
 
 		var buf bytes.Buffer
 		if len(fm) > 0 {
@@ -158,14 +161,50 @@ func (s *ObsidianSource) Stream(ctx context.Context) (<-chan Record, <-chan erro
 				return
 			}
 		}
+
+		for i, a := range s.assets {
+			if !sendAsset(ctx, records, fmt.Sprintf("obsidian:%s:asset:%d", name, i), s.vaultPath, name, a.srcPath, a.relDest) {
+				return
+			}
+		}
 	}()
 	return records, errs
 }
 
+// sendAsset streams an attachment as a binary record, written as-is by Run.
+// It returns false when the context is done.
+func sendAsset(ctx context.Context, records chan<- Record, sourceID, dsn, table, srcPath, relDest string) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	data, err := os.ReadFile(srcPath)
+	if err != nil {
+		return true
+	}
+	rec := Record{
+		SourceID:  sourceID,
+		SourceDSN: dsn,
+		Table:     table,
+		Fields: map[string]any{
+			"_raw_content": string(data),
+			"_is_binary":   true,
+			"_binary_data": data,
+			"title":        filepath.Base(srcPath),
+		},
+		PrimaryKey: filepath.ToSlash(relDest),
+	}
+	select {
+	case records <- rec:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 func (s *ObsidianSource) Close() error { return nil }
 
-func rewriteObsidianSyntax(body string) string {
-	// Rewrite embeds: ![[image.png]] → ![image](assets/image.png)
+func rewriteObsidianSyntax(body, assetsPrefix string) string {
+	// Rewrite embeds: ![[image.png]] → ![image](<assetsPrefix>image.png)
 	body = obsEmbedRe.ReplaceAllStringFunc(body, func(match string) string {
 		inner := obsEmbedRe.FindStringSubmatch(match)[1]
 		parts := strings.SplitN(inner, "|", 2)
@@ -174,7 +213,7 @@ func rewriteObsidianSyntax(body string) string {
 		if len(parts) > 1 {
 			alt = strings.TrimSpace(parts[1])
 		}
-		return fmt.Sprintf("![%s](assets/%s)", alt, filepath.Base(file))
+		return fmt.Sprintf("![%s](%s%s)", alt, assetsPrefix, sanitizePath(filepath.Base(file)))
 	})
 
 	// Rewrite wiki-links: [[Page Name]] → [[page-name]], [[Page|Alias]] → [[page-name|Alias]]
