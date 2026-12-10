@@ -3,6 +3,8 @@ package exporter
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"strings"
 
@@ -29,6 +31,9 @@ type ParquetRecord struct {
 }
 
 func ExportParquet(ctx context.Context, store storage.Storage, searcher search.Searcher, w io.Writer, opts Options) (int, error) {
+	if w == nil {
+		return 0, fmt.Errorf("output writer is required")
+	}
 	writer := parquet.NewGenericWriter[ParquetRecord](w)
 
 	var bq backlinkQuerier
@@ -42,9 +47,9 @@ func ExportParquet(ctx context.Context, store storage.Storage, searcher search.S
 			return ctx.Err()
 		}
 		if opts.Limit > 0 && count >= opts.Limit {
-			return nil
+			return errLimitReached
 		}
-		if opts.PathPrefix != "" && !strings.HasPrefix(e.Path, opts.PathPrefix) {
+		if opts.PathPrefix != "" && !pathUnderPrefix(e.Path, opts.PathPrefix) {
 			return nil
 		}
 
@@ -95,12 +100,14 @@ func ExportParquet(ctx context.Context, store storage.Storage, searcher search.S
 				entries, err := bq.Backlinks(ctx, e.Path)
 				if err == nil {
 					rec.BacklinkCnt = int32(len(entries))
-					inPaths := make([]string, len(entries))
-					for i, en := range entries {
-						inPaths[i] = en.Path
+					if len(entries) > 0 {
+						inPaths := make([]string, len(entries))
+						for i, en := range entries {
+							inPaths[i] = en.Path
+						}
+						linksJSON, _ := json.Marshal(inPaths)
+						rec.LinksIn = string(linksJSON)
 					}
-					linksJSON, _ := json.Marshal(inPaths)
-					rec.LinksIn = string(linksJSON)
 				}
 			}
 		}
@@ -109,8 +116,14 @@ func ExportParquet(ctx context.Context, store storage.Storage, searcher search.S
 			return err
 		}
 		count++
+		if opts.Limit > 0 && count >= opts.Limit {
+			return errLimitReached
+		}
 		return nil
 	})
+	if errors.Is(err, errLimitReached) {
+		err = nil
+	}
 
 	if closeErr := writer.Close(); closeErr != nil && err == nil {
 		err = closeErr
