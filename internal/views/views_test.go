@@ -1,6 +1,7 @@
 package views
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -75,8 +76,18 @@ func TestViewSaveGetDelete(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List after delete failed: %v", err)
 	}
+	if views == nil {
+		t.Fatal("expected non-nil empty slice after deleting last view")
+	}
 	if len(views) != 0 {
 		t.Errorf("expected 0 views after delete, got %d", len(views))
+	}
+	raw, err := json.Marshal(views)
+	if err != nil {
+		t.Fatalf("marshal empty views: %v", err)
+	}
+	if string(raw) != "[]" {
+		t.Errorf("marshaled empty views = %s, want []", raw)
 	}
 }
 
