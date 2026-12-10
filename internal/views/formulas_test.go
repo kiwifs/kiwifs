@@ -1,6 +1,8 @@
 package views
 
 import (
+	"math"
+	"strings"
 	"testing"
 )
 
@@ -142,7 +144,10 @@ func TestEvalFormulaDivisionByZero(t *testing.T) {
 
 	_, err := EvalFormula("a / 0", row)
 	if err == nil {
-		t.Error("expected division by zero error")
+		t.Fatal("expected division by zero error")
+	}
+	if !strings.Contains(err.Error(), "division by zero") {
+		t.Errorf("expected division by zero error, got: %v", err)
 	}
 }
 
@@ -210,5 +215,150 @@ func TestFormulaFieldReference(t *testing.T) {
 	}
 	if result != "hello" {
 		t.Errorf("field reference = %v, want 'hello'", result)
+	}
+}
+
+func TestEvalFormulaParenthesesAndComposition(t *testing.T) {
+	row := map[string]any{
+		"a":            10.0,
+		"b":            5.0,
+		"text":         "hello",
+		"list":         []any{1, 2, 3},
+		"value":        3.14159,
+		"story-points": 5.0,
+		"status":       "done",
+	}
+
+	tests := []struct {
+		expr string
+		want float64
+	}{
+		{"(a + b) * 2", 30.0},
+		{"2 * (a + b)", 30.0},
+		{"((a + b) * (a - b))", 75.0},
+		{"(1 + 2) * (3 + 4)", 21.0},
+		{"1 + length(text)", 6.0},
+		{"length(text) + 1", 6.0},
+		{"length(text) + length(list)", 8.0},
+		{"round(value * 2, 2) + 1", 7.28},
+		{"round((a + b) / 4, 1) * 2", 7.6},
+		{"10 + -5", 5.0},
+		{"10 - -5", 15.0},
+		{"10 * -2", -20.0},
+		{"-(a + b)", -15.0},
+		{"-5 + 3", -2.0},
+		{"1e-3 + 2", 2.001},
+		{"story-points", 5.0},
+		{"story-points * 2", 10.0},
+		{"story-points - 2", 3.0},
+		{"-story-points", -5.0},
+		{"a + -story-points", 5.0},
+		{`length("hello (world)") + 1`, 14.0},
+		{`if(status, (a + b) * 2, 0)`, 30.0},
+		{`if(status, round(value, 2), 0)`, 3.14},
+	}
+
+	for _, tt := range tests {
+		got, err := EvalFormula(tt.expr, row)
+		if err != nil {
+			t.Errorf("EvalFormula(%q) error: %v", tt.expr, err)
+			continue
+		}
+		gotFloat, ok := got.(float64)
+		if !ok {
+			t.Errorf("EvalFormula(%q) returned %T (%v), want float64", tt.expr, got, got)
+			continue
+		}
+		if math.Abs(gotFloat-tt.want) > 1e-9 {
+			t.Errorf("EvalFormula(%q) = %v, want %v", tt.expr, gotFloat, tt.want)
+		}
+	}
+}
+
+func TestEvalFormulaQuotesAndUnicode(t *testing.T) {
+	row := map[string]any{
+		"status": "done",
+		"ī_val":  7.0,
+		"ĭ_val":  4.0,
+	}
+
+	strTests := []struct {
+		expr string
+		want string
+	}{
+		{`"hello (world)"`, "hello (world)"},
+		{`'hello (world)'`, "hello (world)"},
+		{`if(status, "it's ok, really", "no")`, "it's ok, really"},
+		{`if(status, 'say "hi, there"', "no")`, `say "hi, there"`},
+		{`if(status, "", "fallback")`, ""},
+		{`"ī+ĭ"`, "ī+ĭ"},
+	}
+
+	for _, tt := range strTests {
+		got, err := EvalFormula(tt.expr, row)
+		if err != nil {
+			t.Errorf("EvalFormula(%q) error: %v", tt.expr, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("EvalFormula(%q) = %q, want %q", tt.expr, got, tt.want)
+		}
+	}
+
+	got, err := EvalFormula("ī_val + ĭ_val", row)
+	if err != nil {
+		t.Fatalf("EvalFormula Unicode field error: %v", err)
+	}
+	if got != 11.0 {
+		t.Errorf("EvalFormula(ī_val + ĭ_val) = %v, want 11", got)
+	}
+}
+
+func TestEvalFormulaErrorPropagation(t *testing.T) {
+	row := map[string]any{"a": 10.0}
+
+	_, err := EvalFormula("1 + a / 0", row)
+	if err == nil || !strings.Contains(err.Error(), "division by zero") {
+		t.Errorf("EvalFormula(1 + a / 0) err = %v, want division by zero", err)
+	}
+
+	_, err = EvalFormula("1 + missing", row)
+	if err == nil || err.Error() != "unknown expression: missing" {
+		t.Errorf("EvalFormula(1 + missing) err = %v, want %q", err, "unknown expression: missing")
+	}
+}
+
+func TestEvalFormulaMalformedInputs(t *testing.T) {
+	row := map[string]any{
+		"a":     10.0,
+		"b":     5.0,
+		"text":  "hello",
+		"list":  []any{1, 2},
+		"value": 3.14,
+	}
+
+	badExprs := []string{
+		`"`,
+		`'`,
+		`"unclosed`,
+		`"a" "b"`,
+		`()`,
+		`(a + b`,
+		`a + b)`,
+		`length(text) extra`,
+		`length(text) length(list)`,
+		`(1 + 2)(3 + 4)`,
+		`length()`,
+		`length(text, list)`,
+		`round(value, 2, 3)`,
+		`round(value, )`,
+		`a +`,
+	}
+
+	for _, expr := range badExprs {
+		got, err := EvalFormula(expr, row)
+		if err == nil {
+			t.Errorf("EvalFormula(%q) = %v, want error", expr, got)
+		}
 	}
 }

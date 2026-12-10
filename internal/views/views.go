@@ -66,7 +66,7 @@ func List(kiwiDir string) ([]View, error) {
 		return nil, fmt.Errorf("read views dir: %w", err)
 	}
 
-	var views []View
+	views := []View{}
 	for _, entry := range entries {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".json") {
 			continue
