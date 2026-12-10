@@ -327,7 +327,12 @@ func (s *Scanner) checkPage(ctx context.Context, p pageInfo, existing map[string
 
 	// Broken links
 	for _, target := range links.Unique(p.wikiLinks) {
-		if !existing[strings.ToLower(target)] {
+		page, _, _ := strings.Cut(target, "#")
+		page = strings.TrimSpace(page)
+		if page == "" {
+			continue // same-page anchor
+		}
+		if !existing[strings.ToLower(page)] {
 			issues = append(issues, Issue{
 				Kind:     IssueBrokenLink,
 				Path:     p.path,
