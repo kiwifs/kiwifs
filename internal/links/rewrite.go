@@ -94,14 +94,18 @@ func rewriteLinksInLine(line string, oldForms map[string]bool, newTarget string)
 			if strings.HasSuffix(target, "\\") {
 				return match
 			}
-			if !matchesTarget(target, oldForms) {
+			page, anchor := target, ""
+			if i := strings.IndexByte(target, '#'); i >= 0 {
+				page, anchor = target[:i], target[i:]
+			}
+			if !matchesTarget(strings.TrimSpace(page), oldForms) {
 				return match
 			}
 			changed = true
 			if len(sub) >= 3 && sub[2] != "" {
-				return "[[" + newTarget + "|" + sub[2] + "]]"
+				return "[[" + newTarget + anchor + "|" + sub[2] + "]]"
 			}
-			return "[[" + newTarget + "]]"
+			return "[[" + newTarget + anchor + "]]"
 		})
 		segments[i].text = rewritten
 	}

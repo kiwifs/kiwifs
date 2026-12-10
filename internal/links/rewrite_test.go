@@ -268,3 +268,12 @@ func TestRewriteLinks_IndentedCodeBlockVsListContinuation(t *testing.T) {
 		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
 	}
 }
+
+func TestRewriteLinksKeepsHeadingAnchor(t *testing.T) {
+	in := "See [[old#Setup]] and [[old#Setup|the setup]] and [[other#Setup]]."
+	got, ok := RewriteLinks(in, "old.md", "new")
+	want := "See [[new#Setup]] and [[new#Setup|the setup]] and [[other#Setup]]."
+	if !ok || got != want {
+		t.Fatalf("got %q (changed=%v), want %q", got, ok, want)
+	}
+}
