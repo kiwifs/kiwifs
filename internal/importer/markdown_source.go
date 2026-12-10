@@ -106,6 +106,9 @@ func (s *MarkdownSource) walkDir() error {
 		if err != nil {
 			return err
 		}
+		if ok, err := sourceEntry(s.path, path, info); !ok {
+			return err
+		}
 
 		rel, _ := filepath.Rel(s.path, path)
 

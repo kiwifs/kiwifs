@@ -66,14 +66,13 @@ func (s *ObsidianSource) walk() error {
 		if err != nil {
 			return err
 		}
+		if ok, err := sourceEntry(s.vaultPath, path, info); !ok {
+			return err
+		}
 
 		rel, _ := filepath.Rel(s.vaultPath, path)
 
 		if info.IsDir() {
-			base := filepath.Base(path)
-			if base == ".obsidian" || base == ".trash" {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 

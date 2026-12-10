@@ -99,6 +99,9 @@ func (s *ConfluenceSource) walk() error {
 		if err != nil {
 			return err
 		}
+		if ok, err := sourceEntry(s.exportPath, path, info); !ok {
+			return err
+		}
 		if info.IsDir() {
 			return nil
 		}
