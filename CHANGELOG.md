@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.21.1](https://github.com/kiwifs/kiwifs/compare/v0.21.0...v0.21.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **api:** keep actors that contain | in changes, timeline, recent pages and velocity ([#633](https://github.com/kiwifs/kiwifs/issues/633)) ([51df680](https://github.com/kiwifs/kiwifs/commit/51df68014112f828a344ef8ce40f325f86ffc545))
+* **exporter:** collect full CSV columns, enforce PathPrefix boundaries, propagate write errors, and stop early at Limit ([#635](https://github.com/kiwifs/kiwifs/issues/635)) ([18bc13f](https://github.com/kiwifs/kiwifs/commit/18bc13fd98ae3385d03cf8bb2b403b4b8160a117))
+* **importer:** copy attachments in obsidian and markdown imports ([#632](https://github.com/kiwifs/kiwifs/issues/632)) ([39cecfd](https://github.com/kiwifs/kiwifs/commit/39cecfd9316c6b8defa50a0bdc6c24f84d9d0e76))
+* **importer:** handle empty, multi-document, and deterministic wrapper YAML imports ([#640](https://github.com/kiwifs/kiwifs/issues/640)) ([4c5d829](https://github.com/kiwifs/kiwifs/commit/4c5d8299b2420a807e801f86cc21da3f6c9c092f))
+* **importer:** skip symlinks and hidden entries when walking import folders ([#637](https://github.com/kiwifs/kiwifs/issues/637)) ([5615b50](https://github.com/kiwifs/kiwifs/commit/5615b5089eef6930a035e543bb234b21e7fe0be5))
+* **jsoncanvas:** reject null arrays and update payloads ([#634](https://github.com/kiwifs/kiwifs/issues/634)) ([466f2ba](https://github.com/kiwifs/kiwifs/commit/466f2baf9467db4123f5909a94a81c8810100928))
+* keep heading anchors in fix-broken and broken-link detection ([#639](https://github.com/kiwifs/kiwifs/issues/639)) ([0b83096](https://github.com/kiwifs/kiwifs/commit/0b83096b58e37af159a62149a8a33826cdde62ff))
+* **views:** fix formula composition, error propagation, and empty list slice ([#638](https://github.com/kiwifs/kiwifs/issues/638)) ([5dce99f](https://github.com/kiwifs/kiwifs/commit/5dce99f4d8179ff7b4fd54e8f3ac039f72451f43))
+
 ## [0.21.0](https://github.com/kiwifs/kiwifs/compare/v0.19.99...v0.21.0) (2026-12-08)
 
 
