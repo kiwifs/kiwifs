@@ -69,7 +69,8 @@ func (h *Handlers) Velocity(c echo.Context) error {
 	pathPrefix := c.QueryParam("path_prefix")
 
 	sinceArg := "--since=" + velocityParsePeriod(period)
-	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H|%an|%at", sinceArg)
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
+	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H%x1f%an%x1f%at", sinceArg)
 	cmd.Dir = h.root
 	out, err := cmd.Output()
 	if err != nil {
@@ -90,8 +91,8 @@ func (h *Handlers) Velocity(c echo.Context) error {
 		if line == "" {
 			continue
 		}
-		if strings.Contains(line, "|") && !strings.Contains(line, "\t") {
-			parts := strings.SplitN(line, "|", 3)
+		if strings.Contains(line, "\x1f") && !strings.Contains(line, "\t") {
+			parts := strings.SplitN(line, "\x1f", 3)
 			if len(parts) >= 3 {
 				currentAuthor = parts[1]
 				ts, _ := strconv.ParseInt(parts[2], 10, 64)
