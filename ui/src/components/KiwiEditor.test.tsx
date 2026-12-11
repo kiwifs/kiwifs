@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { KiwiEditor } from "./KiwiEditor";
+import { KiwiEditor, type SaveHandle } from "./KiwiEditor";
 
 const harness = vi.hoisted(() => ({
   editor: {
@@ -20,6 +20,10 @@ const harness = vi.hoisted(() => ({
   readFile: vi.fn(),
   writeFile: vi.fn(),
   uploadAsset: vi.fn(),
+  space: null as string | null,
+  spaceEpoch: 0,
+  isExcalidraw: false,
+  excalidrawOnChange: null as null | ((nextMd: string) => void),
 }));
 
 vi.mock("date-fns", () => ({ formatDistanceToNow: () => "just now" }));
@@ -52,6 +56,8 @@ vi.mock("@kw/lib/api", () => ({
     uploadAsset: harness.uploadAsset,
     versions: async () => ({ versions: [] }),
   },
+  getCurrentSpace: () => harness.space,
+  getSpaceEpoch: () => harness.spaceEpoch,
 }));
 vi.mock("@kw/fences", () => ({ allFences: () => [] }));
 vi.mock("@kw/lib/useSSE", () => ({
@@ -67,8 +73,11 @@ vi.mock("@kw/lib/editorSlashCommands", () => ({
   uniqueSlashItemTitles: <T,>(items: T[]) => items,
 }));
 vi.mock("./ExcalidrawMarkdownPreview", () => ({
-  isExcalidrawMarkdown: () => false,
-  ExcalidrawMarkdownEditor: () => null,
+  isExcalidrawMarkdown: () => harness.isExcalidraw,
+  ExcalidrawMarkdownEditor: ({ onChange }: { onChange: (nextMd: string) => void }) => {
+    harness.excalidrawOnChange = onChange;
+    return <div aria-label="Mock excalidraw editor" />;
+  },
 }));
 vi.mock("./editor/FencePreview", () => ({ FencePreview: () => null }));
 vi.mock("./editor/markdownSlashCommands", () => ({ splitFenceExample: vi.fn(), widgetCommandName: (lang: string) => lang }));
@@ -97,12 +106,28 @@ let container: HTMLDivElement;
 let root: Root;
 let unmounted: boolean;
 let onSaved: ReturnType<typeof vi.fn<(path: string) => void>>;
-let saveRef: { current: { save: () => Promise<void> } | null };
+let saveRef: { current: SaveHandle | null };
 
-async function mount(content = "", path = "note.md", etag = '\"initial\"', onNavigate?: (path: string) => void) {
+async function mount(
+  content = "",
+  path = "note.md",
+  etag = '\"initial\"',
+  onNavigate?: (path: string) => void,
+  opts?: { flushOnUnmount?: boolean; onAutoSaved?: (path: string) => void },
+) {
   harness.readFile.mockResolvedValue({ content, etag });
   await act(async () => {
-    root.render(<KiwiEditor path={path} onClose={() => {}} onSaved={onSaved} saveRef={saveRef} onNavigate={onNavigate} />);
+    root.render(
+      <KiwiEditor
+        path={path}
+        onClose={() => {}}
+        onSaved={onSaved}
+        onAutoSaved={opts?.onAutoSaved}
+        saveRef={saveRef}
+        onNavigate={onNavigate}
+        flushOnUnmount={opts?.flushOnUnmount}
+      />,
+    );
   });
 }
 
@@ -148,6 +173,10 @@ beforeEach(() => {
   harness.editor.document = [];
   harness.editor.replaceBlocks.mockImplementation((_previous, blocks) => { harness.editor.document = blocks; });
   harness.writeFile.mockResolvedValue({ etag: "saved" });
+  harness.space = null;
+  harness.spaceEpoch = 0;
+  harness.isExcalidraw = false;
+  harness.excalidrawOnChange = null;
   onSaved = vi.fn();
   saveRef = { current: null };
   container = document.createElement("div");
@@ -620,5 +649,180 @@ describe("changes made outside the editor", () => {
     await click("Keep mine");
     await advance();
     expect(harness.writeFile).toHaveBeenCalledWith("note.md", "Body\n", undefined);
+  });
+
+  it("saves dirty edits before unmount when flushOnUnmount is enabled", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Edited before close\n");
+    expect(harness.writeFile).not.toHaveBeenCalled();
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Edited before close\n", '"v1"');
+    expect(onAutoSaved).toHaveBeenCalledWith("side.md");
+  });
+
+  it("saves dirty visual edits on unmount when flushOnUnmount is enabled", async () => {
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    await editVisual("Visual edit");
+    expect(harness.writeFile).not.toHaveBeenCalled();
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Visual edit\n", '"v1"');
+  });
+
+  it("saveIfDirty writes once and avoids a duplicate write on subsequent unmount", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    await input("Markdown source editor", "Saved first\n");
+
+    let ok = false;
+    await act(async () => {
+      ok = (await saveRef.current?.saveIfDirty?.()) ?? false;
+    });
+    expect(ok).toBe(true);
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Saved first\n", '"v1"');
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("discard cancels pending autosave and skips unmount flush", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Deleted or moved\n");
+    expect(harness.writeFile).not.toHaveBeenCalled();
+
+    await act(async () => {
+      saveRef.current?.discard?.();
+    });
+    await advance(5000);
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+
+    expect(harness.writeFile).not.toHaveBeenCalled();
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("skips unmount flush when the active space changed before unmount", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    harness.space = "alpha";
+    harness.spaceEpoch = 1;
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Unsaved in alpha\n");
+
+    // Simulate switching space before React unmounts the split editor.
+    harness.space = "beta";
+    harness.spaceEpoch = 2;
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+
+    expect(harness.writeFile).not.toHaveBeenCalled();
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("aborts an in-progress save if the active space changes during serialization", async () => {
+    const markdown = deferred<string>();
+    harness.space = "alpha";
+    harness.spaceEpoch = 1;
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    harness.editor.blocksToMarkdownLossy.mockReturnValueOnce(markdown.promise);
+    await editVisual("Edited in alpha");
+
+    let saving!: Promise<boolean>;
+    await act(async () => {
+      saving = saveRef.current!.saveIfDirty!();
+    });
+    harness.space = "beta";
+    harness.spaceEpoch = 2;
+
+    let ok = true;
+    await act(async () => {
+      markdown.resolve("Edited in alpha\n");
+      ok = await saving;
+    });
+    expect(ok).toBe(false);
+    expect(harness.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("does not fire a hidden retry write when a save error unmounts the editor", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    harness.writeFile
+      .mockRejectedValueOnce(new Error("temporary 500"))
+      .mockResolvedValueOnce({ etag: "v2" });
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Fails once\n");
+    await advance();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(container.textContent).toContain("temporary 500");
+
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("excalidraw unmount flush waits for an in-flight save and reuses its updated ETag", async () => {
+    harness.isExcalidraw = true;
+    harness.space = "alpha";
+    harness.spaceEpoch = 1;
+
+    const firstSave = deferred<{ etag: string }>();
+    harness.writeFile
+      .mockReturnValueOnce(firstSave.promise)
+      .mockResolvedValueOnce({ etag: "v2" });
+    const onAutoSaved = vi.fn();
+    await mount("excalidraw-v0", "sketch.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await act(async () => { harness.excalidrawOnChange!("excalidraw-v1"); });
+    let pendingSave!: Promise<boolean>;
+    await act(async () => { pendingSave = saveRef.current!.saveIfDirty!(); });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => { harness.excalidrawOnChange!("excalidraw-v2"); });
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      firstSave.resolve({ etag: "v1" });
+      await pendingSave;
+      await Promise.resolve();
+    });
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(harness.writeFile).toHaveBeenLastCalledWith("sketch.md", "excalidraw-v2", '"v1"');
+    expect(onAutoSaved).toHaveBeenCalledWith("sketch.md");
+  });
+
+  it("excalidraw discard suppresses unmount flush", async () => {
+    harness.isExcalidraw = true;
+    await mount("excalidraw-v0", "sketch.md", '"v0"', undefined, { flushOnUnmount: true });
+    await act(async () => { harness.excalidrawOnChange!("discard-me"); });
+    await act(async () => { saveRef.current?.discard?.(); });
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("excalidraw skips unmount flush when the active space changed", async () => {
+    harness.isExcalidraw = true;
+    harness.space = "alpha";
+    harness.spaceEpoch = 1;
+    await mount("excalidraw-v0", "sketch.md", '"v0"', undefined, { flushOnUnmount: true });
+    await act(async () => { harness.excalidrawOnChange!("wrong-space"); });
+    harness.space = "beta";
+    harness.spaceEpoch = 2;
+    await unmount();
+    await act(async () => { await Promise.resolve(); });
+    expect(harness.writeFile).not.toHaveBeenCalled();
   });
 });

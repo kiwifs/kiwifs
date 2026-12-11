@@ -15,19 +15,21 @@
 import { useEffect, useMemo, useState } from "react";
 import { formatRecordValue, kindFromMeta, parseDataBlock } from "@kw/lib/dataBlock";
 import { registerPageData, unregisterPageData } from "@kw/lib/pageData";
+import { usePageScope } from "@kw/lib/pageScope";
 
 export function KiwiDataBlock({ source, meta }: { source: string; meta?: string }) {
   const parsed = useMemo(() => parseDataBlock(source, kindFromMeta(meta)), [source, meta]);
 
   // Publish the records so a `table` fence on the same page can animate them
   // with `fromData:` instead of restating them.
+  const scope = usePageScope();
   const block = parsed.ok ? parsed.block : null;
   const [owner] = useState<object>(() => ({}));
   useEffect(() => {
     if (!block) return;
-    registerPageData(block.kind, block.records, block.columns, owner);
-    return () => unregisterPageData(block.kind, owner);
-  }, [block, owner]);
+    registerPageData(block.kind, block.records, block.columns, owner, scope);
+    return () => unregisterPageData(block.kind, owner, scope);
+  }, [block, owner, scope]);
 
   if (!parsed.ok) {
     return (
