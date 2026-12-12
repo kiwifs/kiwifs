@@ -391,6 +391,66 @@ func TestSwapMovesCommentsWithTheirPages(t *testing.T) {
 	}
 }
 
+func TestSwapAndChainMoveClaimsWithTheirPages(t *testing.T) {
+	p, dir := refactorFixture(t)
+	store, err := claims.NewStoreFromRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	p.Claims = store
+	ctx := context.Background()
+
+	writeFixture(t, dir, map[string]string{"a.md": "A\n", "b.md": "B\n", "c.md": "C\n"})
+	ca, err := store.Claim(ctx, "a.md", "alice", 30*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb, err := store.Claim(ctx, "b.md", "alice", 2*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cc, err := store.Claim(ctx, "c.md", "alice", 3*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	swap := &refactor.Manifest{Moves: []refactor.Move{{From: "a.md", To: "b.md"}, {From: "b.md", To: "a.md"}}}
+	if _, _, err := p.Refactor(ctx, swap, refactor.Options{}, "", "alice"); err != nil {
+		t.Fatalf("swap refactor: %v", err)
+	}
+	gotA, err := store.ActiveClaim(ctx, "a.md")
+	if err != nil || gotA == nil || !gotA.ExpiresAt.Equal(cb.ExpiresAt.Truncate(time.Second)) {
+		t.Fatalf("a.md claim after swap = %+v (err=%v), want b's expiry %v", gotA, err, cb.ExpiresAt.Truncate(time.Second))
+	}
+	gotB, err := store.ActiveClaim(ctx, "b.md")
+	if err != nil || gotB == nil || !gotB.ExpiresAt.Equal(ca.ExpiresAt.Truncate(time.Second)) {
+		t.Fatalf("b.md claim after swap = %+v (err=%v), want a's expiry %v", gotB, err, ca.ExpiresAt.Truncate(time.Second))
+	}
+
+	chain := &refactor.Manifest{Moves: []refactor.Move{
+		{From: "a.md", To: "b.md"},
+		{From: "b.md", To: "c.md"},
+		{From: "c.md", To: "d.md"},
+	}}
+	if _, _, err := p.Refactor(ctx, chain, refactor.Options{}, "", "alice"); err != nil {
+		t.Fatalf("chain refactor: %v", err)
+	}
+	if c, _ := store.ActiveClaim(ctx, "a.md"); c != nil {
+		t.Fatalf("a.md claim left behind after chain: %+v", c)
+	}
+	for path, wantExp := range map[string]time.Time{
+		"b.md": cb.ExpiresAt.Truncate(time.Second),
+		"c.md": ca.ExpiresAt.Truncate(time.Second),
+		"d.md": cc.ExpiresAt.Truncate(time.Second),
+	} {
+		got, err := store.ActiveClaim(ctx, path)
+		if err != nil || got == nil || !got.ExpiresAt.Equal(wantExp) {
+			t.Fatalf("%s claim after chain = %+v (err=%v), want expiry %v", path, got, err, wantExp)
+		}
+	}
+}
+
 func TestApplyReportsProgress(t *testing.T) {
 	p, dir := refactorFixture(t)
 	var calls [][2]int
