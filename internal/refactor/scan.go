@@ -1,6 +1,7 @@
 package refactor
 
 import (
+	"bytes"
 	"net/url"
 	"regexp"
 	"sort"
@@ -52,27 +53,44 @@ type linkRef struct {
 // Fences are recognised at any indentation, which masks a little more than
 // CommonMark would (a fence inside a list item) and never less.
 func maskCode(content []byte) []byte {
+	masked, _ := maskCodeWithMap(content)
+	return masked
+}
+
+// maskCodeWithMap returns maskCode's space-blanked copy together with a
+// per-byte map of every index inside YAML frontmatter, a fenced code block
+// (including its opening/closing fence lines and line endings), or an inline
+// code span.
+func maskCodeWithMap(content []byte) ([]byte, []bool) {
 	out := make([]byte, len(content))
 	copy(out, content)
-	blank := func(from, to int) {
-		for i := from; i < to && i < len(out); i++ {
+	covered := make([]bool, len(content))
+	blank := func(from, to int, coverNewline bool) {
+		if to > len(out) {
+			to = len(out)
+		}
+		for i := from; i < to; i++ {
+			covered[i] = true
 			if out[i] != '\n' {
 				out[i] = ' '
 			}
 		}
+		if coverNewline && to < len(out) && out[to] == '\n' {
+			covered[to] = true
+		}
 	}
 
 	if fmEnd := frontmatterEnd(content); fmEnd > 0 {
-		blank(0, fmEnd)
+		blank(0, fmEnd, true)
 	}
 	walkLines(content, func(start, end int, role lineRole) {
 		if role == lineText {
-			maskInlineCode(out[start:end])
+			maskInlineCode(out[start:end], covered[start:end])
 		} else {
-			blank(start, end)
+			blank(start, end, true)
 		}
 	})
-	return out
+	return out, covered
 }
 
 type lineRole int
@@ -112,22 +130,36 @@ func walkLines(content []byte, visit func(start, end int, role lineRole)) {
 	}
 }
 
-// frontmatterEnd returns the offset just past a leading --- ... --- block,
-// or 0 when the page has none.
+// frontmatterEnd returns the offset just past a leading --- ... --- block's
+// closing delimiter line (up to, not including, its trailing newline), or 0
+// when the page has none.
 func frontmatterEnd(content []byte) int {
-	s := string(content)
-	if !strings.HasPrefix(s, "---\n") && !strings.HasPrefix(s, "---\r\n") {
+	var pos int
+	switch {
+	case bytes.HasPrefix(content, []byte("---\n")):
+		pos = 4
+	case bytes.HasPrefix(content, []byte("---\r\n")):
+		pos = 5
+	default:
 		return 0
 	}
-	idx := strings.Index(s[3:], "\n---")
-	if idx < 0 {
-		return 0
+	for pos < len(content) {
+		nl := bytes.IndexByte(content[pos:], '\n')
+		var lineEnd int
+		if nl < 0 {
+			lineEnd = len(content)
+		} else {
+			lineEnd = pos + nl
+		}
+		if bytes.Equal(bytes.TrimRight(content[pos:lineEnd], "\r"), []byte("---")) {
+			return lineEnd
+		}
+		if nl < 0 {
+			return 0
+		}
+		pos = lineEnd + 1
 	}
-	end := 3 + idx + len("\n---")
-	for end < len(s) && s[end] != '\n' {
-		end++
-	}
-	return end
+	return 0
 }
 
 // fenceRun returns the length of a leading run of 3+ backticks or tildes.
@@ -145,8 +177,9 @@ func fenceRun(s string) int {
 	return n
 }
 
-// maskInlineCode blanks backtick code spans in one line, in place.
-func maskInlineCode(line []byte) {
+// maskInlineCode blanks backtick code spans in one line, in place, and marks
+// their byte offsets in covered when non-nil.
+func maskInlineCode(line []byte, covered []bool) {
 	i := 0
 	for i < len(line) {
 		if line[i] != '`' {
@@ -179,6 +212,9 @@ func maskInlineCode(line []byte) {
 		}
 		for j := open; j < closeAt; j++ {
 			line[j] = ' '
+			if covered != nil {
+				covered[j] = true
+			}
 		}
 		i = closeAt
 	}
