@@ -282,3 +282,77 @@ func TestCoveragePercent(t *testing.T) {
 		t.Fatalf("75%% coverage: got %v", got)
 	}
 }
+
+func TestScan_normalizedPathsPrefixAndNumericIDs(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	write := func(rel, body string) {
+		t.Helper()
+		p := filepath.Join(root, rel)
+		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	write("episodes/leading-slash.md", `---
+memory_kind: episodic
+---
+# leading slash path merge
+`)
+	write("episodes/windows-sep.md", `---
+title: prefix-classified episode
+---
+# backslash path merge
+`)
+	write("episodes/numeric-id.md", `---
+memory_kind: episodic
+episode_id: 20260401
+---
+# numeric id episode
+`)
+	write("episodes/unmerged-num.md", `---
+memory_kind: episodic
+episode_id: 20260402
+---
+# unmerged numeric id
+`)
+	write("concepts/consolidated.md", `---
+memory_kind: semantic
+merged-from:
+  - type: episode
+    path: " /episodes/leading-slash.md "
+  - type: episode
+    path: ./episodes\windows-sep.md
+  - type: episode
+    id: 20260401
+---
+# consolidated
+`)
+
+	s, err := storage.NewLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, prefix := range []string{"/episodes", "/episodes/", "./episodes", `episodes\`} {
+		rep, err := Scan(context.Background(), s, Options{EpisodesPathPrefix: prefix})
+		if err != nil {
+			t.Fatalf("prefix %q: %v", prefix, err)
+		}
+		if rep.TotalEpisodic != 4 {
+			t.Fatalf("prefix %q: total_episodic = %d, want 4", prefix, rep.TotalEpisodic)
+		}
+		if rep.TotalUnmerged != 1 {
+			t.Fatalf("prefix %q: total_unmerged = %d (%+v), want 1", prefix, rep.TotalUnmerged, rep.Unmerged)
+		}
+		if rep.Unmerged[0].Path != "episodes/unmerged-num.md" || rep.Unmerged[0].EpisodeID != "20260402" {
+			t.Fatalf("prefix %q: unmerged[0] = %+v, want episodes/unmerged-num.md (20260402)", prefix, rep.Unmerged[0])
+		}
+		if rep.CoveragePct != 75 {
+			t.Fatalf("prefix %q: coverage_pct = %v, want 75", prefix, rep.CoveragePct)
+		}
+	}
+}

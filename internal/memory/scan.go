@@ -3,7 +3,6 @@ package memory
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -66,12 +65,11 @@ type Options struct {
 // a merged-from item has type "episode" and a matching id, or type "episode"
 // and a path that matches the episode file path.
 func Scan(ctx context.Context, store storage.Storage, opt Options) (*Report, error) {
-	prefix := opt.EpisodesPathPrefix
+	prefix := normalizeRelPath(opt.EpisodesPathPrefix)
 	if prefix == "" {
-		prefix = DefaultEpisodesPathPrefix
+		prefix = normalizeRelPath(DefaultEpisodesPathPrefix)
 	}
-	prefix = filepath.ToSlash(prefix)
-	if prefix != "" && !strings.HasSuffix(prefix, "/") {
+	if prefix != "" {
 		prefix += "/"
 	}
 
@@ -104,7 +102,7 @@ func processFile(path string, b []byte, modTime time.Time, prefix string, rep *R
 	if fm == nil {
 		fm = map[string]any{}
 	}
-	npath := filepath.ToSlash(path)
+	npath := normalizeRelPath(path)
 	mk, _ := fm["memory_kind"].(string)
 	mk = strings.ToLower(strings.TrimSpace(mk))
 
@@ -115,20 +113,19 @@ func processFile(path string, b []byte, modTime time.Time, prefix string, rep *R
 	rep.Warnings = append(rep.Warnings, w...)
 	for _, e := range mergeList {
 		rep.MergedFromRefs++
-		typ, _ := e["type"].(string)
-		typ = strings.TrimSpace(typ)
+		typ := scalarString(e["type"])
 		if typ == "" {
 			continue
 		}
-		id, _ := e["id"].(string)
-		pth, _ := e["path"].(string)
-		if strings.TrimSpace(id) == "" && strings.TrimSpace(pth) == "" {
+		id := scalarString(e["id"])
+		rawPath, _ := e["path"].(string)
+		pn := normalizeRelPath(rawPath)
+		if id == "" && pn == "" {
 			continue
 		}
-		ee := MergedFromEntry{Type: typ, ID: strings.TrimSpace(id), Path: strings.TrimSpace(pth)}
+		ee := MergedFromEntry{Type: typ, ID: id, Path: pn}
 		rep.MergedKeySet[mergeKey(&ee)] = struct{}{}
-		if pth != "" {
-			pn := filepath.ToSlash(pth)
+		if pn != "" {
 			rep.MergedKeySet["episode:path:"+pn] = struct{}{}
 		}
 	}
@@ -226,11 +223,11 @@ func isEpisodic(path, memoryKind, prefix string) bool {
 
 func buildEpisodic(path string, fm map[string]any) (EpisodicFile, []string) {
 	var w []string
-	id, _ := fm["episode_id"].(string)
-	if strings.TrimSpace(id) == "" {
-		if s, _ := fm["id"].(string); strings.TrimSpace(s) != "" {
+	id := scalarString(fm["episode_id"])
+	if id == "" {
+		if s := scalarString(fm["id"]); s != "" {
 			// only treat top-level `id` as the episode id when it looks intended
-			id = strings.TrimSpace(s)
+			id = s
 		}
 	}
 	if id == "" {
@@ -242,7 +239,7 @@ func buildEpisodic(path string, fm map[string]any) (EpisodicFile, []string) {
 
 func isEpisodicMerged(e EpisodicFile, set map[string]struct{}) bool {
 	id := strings.TrimSpace(e.EpisodeID)
-	pn := filepath.ToSlash(strings.Trim(e.Path, "/"))
+	pn := normalizeRelPath(e.Path)
 	if id != "" {
 		if _, ok := set[mergeKey(&MergedFromEntry{Type: "episode", ID: id})]; ok {
 			return true
