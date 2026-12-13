@@ -775,3 +775,175 @@ func TestKiwiAppSrcAboveTheRootIsLeftAlone(t *testing.T) {
 		t.Fatalf("a src= above the root resolves to nothing and must not be rewritten: %q", got)
 	}
 }
+
+func TestReplaceWhitespaceAndNewlinesSkipsFrontmatterAndCode(t *testing.T) {
+	doc := "---\nauthor:\n  name: Alice\n---\nfoo  bar `a  b`  baz\n```go\nfunc f() {\n    return 1\n\n    // done\n}\n```\nfoo  end\n\n\nlast\n"
+	dir := writeTree(t, map[string]string{"a.md": doc})
+
+	// Literal space replacement must leave frontmatter, fenced code, and inline code intact,
+	// while still replacing spaces adjacent to inline code.
+	p := plan(t, dir, `edits: [{select: {paths: [a.md]}, replace: [{find: "  ", with: " "}]}]`)
+	requireNoErrors(t, p)
+	wantSpaces := "---\nauthor:\n  name: Alice\n---\nfoo bar `a  b` baz\n```go\nfunc f() {\n    return 1\n\n    // done\n}\n```\nfoo end\n\n\nlast\n"
+	if got := written(t, p, "a.md"); got != wantSpaces {
+		t.Fatalf("literal space replace:\ngot:\n%q\nwant:\n%q", got, wantSpaces)
+	}
+
+	// Regex whitespace replacement must obey the same boundaries.
+	p = plan(t, dir, `edits: [{select: {paths: [a.md]}, replace: [{find: ' {2,}', with: " ", regex: true}]}]`)
+	requireNoErrors(t, p)
+	if got := written(t, p, "a.md"); got != wantSpaces {
+		t.Fatalf("regex space replace:\ngot:\n%q\nwant:\n%q", got, wantSpaces)
+	}
+
+	// Literal and regex newline replacement must not delete blank lines inside fenced code
+	// or touch the frontmatter closing delimiter.
+	wantNewlines := "---\nauthor:\n  name: Alice\n---\nfoo  bar `a  b`  baz\n```go\nfunc f() {\n    return 1\n\n    // done\n}\n```\nfoo  end\n\nlast\n"
+	p = plan(t, dir, "edits: [{select: {paths: [a.md]}, replace: [{find: \"\\n\\n\", with: \"\\n\"}]}]\n")
+	requireNoErrors(t, p)
+	if got := written(t, p, "a.md"); got != wantNewlines {
+		t.Fatalf("literal newline replace:\ngot:\n%q\nwant:\n%q", got, wantNewlines)
+	}
+	p = plan(t, dir, "edits: [{select: {paths: [a.md]}, replace: [{find: '\\n\\n', with: \"\\n\", regex: true}]}]\n")
+	requireNoErrors(t, p)
+	if got := written(t, p, "a.md"); got != wantNewlines {
+		t.Fatalf("regex newline replace:\ngot:\n%q\nwant:\n%q", got, wantNewlines)
+	}
+
+	// Multiline ^ anchor must still match lines immediately after frontmatter and code fences.
+	p = plan(t, dir, `edits: [{select: {paths: [a.md]}, replace: [{find: '(?m)^foo', with: 'bar', regex: true}]}]`)
+	requireNoErrors(t, p)
+	wantAnchor := strings.ReplaceAll(doc, "\nfoo ", "\nbar ")
+	if got := written(t, p, "a.md"); got != wantAnchor {
+		t.Fatalf("multiline anchor replace:\ngot:\n%q\nwant:\n%q", got, wantAnchor)
+	}
+}
+
+func TestFrontmatterDelimiterRequiresExactClosingFence(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"old/x.md": "# X\n",
+		"note.md":  "---\nnote: \"line 1\n----\nline 3\"\nsupersedes: old/x\n---\nBody [[old/x]] line 3\n",
+		"crlf.md":  "---\r\nnote: \"line 1\r\n----\r\nline 3\"\r\nsupersedes: old/x\r\n---\r\nBody [[old/x]]\r\n",
+	})
+	p := plan(t, dir, "moves: [{from: old/x.md, to: new/x.md}]\nedits: [{select: {paths: [note.md]}, replace: [{find: 'line 3', with: 'updated'}]}]\n")
+	requireNoErrors(t, p)
+	want := "---\nnote: \"line 1\n----\nline 3\"\nsupersedes: new/x\n---\nBody [[new/x]] updated\n"
+	if got := written(t, p, "note.md"); got != want {
+		t.Fatalf("note.md =\n%q\nwant:\n%q", got, want)
+	}
+	wantCRLF := "---\r\nnote: \"line 1\r\n----\r\nline 3\"\r\nsupersedes: new/x\r\n---\r\nBody [[new/x]]\r\n"
+	if got := written(t, p, "crlf.md"); got != wantCRLF {
+		t.Fatalf("crlf.md =\n%q\nwant:\n%q", got, wantCRLF)
+	}
+}
+
+func TestFrontmatterTypedLinksFollowSplitSections(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"guides/big.md": "# Big\n\n## Install\n\nRun it.\n\n## Usage\n\nUse it.\n",
+		"note.md": "---\n" +
+			"supersedes: [[guides/big#Install]]\n" +
+			"contradicts: \"[[guides/big#Install|Install Guide]]\"\n" +
+			"superseded_by:\n" +
+			"  - 'guides/big#usage'\n" +
+			"  - '[[guides/big|Part #1]]'\n" +
+			"---\nBody\n",
+	})
+	p := plan(t, dir, "split: [{from: guides/big.md, confirm: true}]")
+	requireNoErrors(t, p)
+	want := "---\n" +
+		"supersedes: [[guides/big/install]]\n" +
+		"contradicts: \"[[guides/big/install|Install Guide]]\"\n" +
+		"superseded_by:\n" +
+		"  - 'guides/big/usage'\n" +
+		"  - '[[guides/big|Part #1]]'\n" +
+		"---\nBody\n"
+	if got := written(t, p, "note.md"); got != want {
+		t.Fatalf("note.md =\n%s\nwant:\n%s", got, want)
+	}
+
+	// An unsplicable block scalar targeting a split section must block the split.
+	dir2 := writeTree(t, map[string]string{
+		"guides/big.md": "# Big\n\n## Install\n\nRun it.\n",
+		"note.md":       "---\nsupersedes: >\n  guides/big#Install\n---\n",
+	})
+	p2 := plan(t, dir2, "split: [{from: guides/big.md, confirm: true}]")
+	if len(p2.Errors) == 0 || !strings.Contains(p2.Errors[0], "cannot be rewritten") {
+		t.Fatalf("expected unsplicable error on split, got %v", p2.Errors)
+	}
+}
+
+func TestSplitDetectsFolderAndParentFileConflicts(t *testing.T) {
+	dir := writeTree(t, map[string]string{
+		"guides/big.md":  "# Big\n\n## Install\n\nRun it.\n",
+		"guides/blocker": "not a directory\n",
+	})
+	p := plan(t, dir, "split: [{from: guides/big.md, into: guides/blocker, confirm: true}]")
+	if len(p.Errors) == 0 || len(p.Ops.Writes) != 0 {
+		t.Fatalf("expected parent_is_file error, errors=%v writes=%d", p.Errors, len(p.Ops.Writes))
+	}
+	foundParent := false
+	for _, c := range p.Conflicts {
+		if c.Code == ConflictParentIsFile && c.Path == "guides/blocker/install.md" && c.With == "guides/blocker" {
+			foundParent = true
+		}
+	}
+	if !foundParent {
+		t.Fatalf("conflicts = %+v, want %s for guides/blocker/install.md", p.Conflicts, ConflictParentIsFile)
+	}
+
+	dir2 := writeTree(t, map[string]string{
+		"guides/big.md":                 "# Big\n\n## Install\n\nRun it.\n",
+		"guides/big/install.md/note.md": "nested\n",
+	})
+	p2 := plan(t, dir2, "split: [{from: guides/big.md, confirm: true}]")
+	if len(p2.Errors) == 0 || len(p2.Ops.Writes) != 0 {
+		t.Fatalf("expected is_folder error, errors=%v writes=%d", p2.Errors, len(p2.Ops.Writes))
+	}
+	foundFolder := false
+	for _, c := range p2.Conflicts {
+		if c.Code == ConflictIsFolder && c.Path == "guides/big/install.md" {
+			foundFolder = true
+		}
+	}
+	if !foundFolder {
+		t.Fatalf("conflicts = %+v, want %s for guides/big/install.md", p2.Conflicts, ConflictIsFolder)
+	}
+}
+
+func TestDeleteEmptyDirsDoesNotRemoveParentOfNonEmptyChild(t *testing.T) {
+	// A hidden file in a/b keeps a/b alive, so its parent a must also stay.
+	dir := writeTree(t, map[string]string{
+		"a/b/one.md": "# One\n",
+		"a/b/.keep":  "keep\n",
+	})
+	p := plan(t, dir, "moves:\n  - from: a/b/one.md\n    to: dst/one.md\ndelete_empty_dirs: true\n")
+	requireNoErrors(t, p)
+	if len(p.RemovedDirs) != 0 {
+		t.Fatalf("removed dirs = %v, want empty when child has hidden file", p.RemovedDirs)
+	}
+
+	// An unrelated empty sibling folder under a/b keeps a/b and a alive, while removing a/b/c.
+	dir2 := writeTree(t, map[string]string{
+		"a/b/c/one.md": "# One\n",
+	})
+	if err := os.MkdirAll(filepath.Join(dir2, "a", "b", "keep-empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	p2 := plan(t, dir2, "moves:\n  - from: a/b/c/one.md\n    to: dst/one.md\ndelete_empty_dirs: true\n")
+	requireNoErrors(t, p2)
+	if strings.Join(p2.RemovedDirs, ",") != "a/b/c" {
+		t.Fatalf("removed dirs = %v, want [a/b/c]", p2.RemovedDirs)
+	}
+
+	// When both levels contain only moved files and .DS_Store, both are removed deepest-first.
+	dir3 := writeTree(t, map[string]string{
+		"a/b/one.md":    "# One\n",
+		"a/b/.DS_Store": "junk",
+		"a/.DS_Store":   "junk",
+	})
+	p3 := plan(t, dir3, "moves:\n  - from: a/b/one.md\n    to: dst/one.md\ndelete_empty_dirs: true\n")
+	requireNoErrors(t, p3)
+	if strings.Join(p3.RemovedDirs, ",") != "a/b,a" {
+		t.Fatalf("removed dirs = %v, want [a/b a]", p3.RemovedDirs)
+	}
+}

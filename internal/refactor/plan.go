@@ -1076,19 +1076,25 @@ func (p *planner) planEmptyDirs(postFiles []string) {
 			candidates[d] = true
 		}
 	}
-	var dirs []string
+	ordered := make([]string, 0, len(candidates))
 	for d := range candidates {
-		if occupied[d] || !p.onlyJunkLeft(d, candidates) {
-			continue
-		}
-		dirs = append(dirs, d)
+		ordered = append(ordered, d)
 	}
-	sort.Slice(dirs, func(i, j int) bool {
-		if a, b := strings.Count(dirs[i], "/"), strings.Count(dirs[j], "/"); a != b {
+	sort.Slice(ordered, func(i, j int) bool {
+		if a, b := strings.Count(ordered[i], "/"), strings.Count(ordered[j], "/"); a != b {
 			return a > b
 		}
-		return dirs[i] < dirs[j]
+		return ordered[i] < ordered[j]
 	})
+	going := make(map[string]bool, len(ordered))
+	var dirs []string
+	for _, d := range ordered {
+		if occupied[d] || !p.onlyJunkLeft(d, going) {
+			continue
+		}
+		going[d] = true
+		dirs = append(dirs, d)
+	}
 	p.plan.RemovedDirs = dirs
 	p.plan.Ops.Dirs = dirs
 }
