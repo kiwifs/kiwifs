@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 
 	"github.com/kiwifs/kiwifs/internal/draft"
@@ -156,7 +158,8 @@ func (r *RemoteBackend) DraftList(ctx context.Context) ([]DraftInfo, error) {
 }
 
 func (r *RemoteBackend) DraftRead(ctx context.Context, draftID, path string) (string, string, error) {
-	resp, err := r.do(ctx, http.MethodGet, fmt.Sprintf("%s/drafts/%s/file?path=%s", r.apiPrefix, draftID, path), nil)
+	endpoint := fmt.Sprintf("%s/drafts/%s/file?path=%s", r.apiPrefix, url.PathEscape(draftID), url.QueryEscape(path))
+	resp, err := r.do(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", "", err
 	}
@@ -164,14 +167,18 @@ func (r *RemoteBackend) DraftRead(ctx context.Context, draftID, path string) (st
 	if resp.StatusCode != http.StatusOK {
 		return "", "", readHTTPErr(resp)
 	}
-	data, _ := io.ReadAll(resp.Body)
-	etag := resp.Header.Get("ETag")
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return "", "", err
+	}
+	etag := strings.Trim(resp.Header.Get("ETag"), `"`)
 	return string(data), etag, nil
 }
 
 func (r *RemoteBackend) DraftWrite(ctx context.Context, draftID, path, content, actor string) (string, error) {
+	endpoint := fmt.Sprintf("%s/drafts/%s/file?path=%s", r.apiPrefix, url.PathEscape(draftID), url.QueryEscape(path))
 	resp, err := r.do(ctx, http.MethodPut,
-		fmt.Sprintf("%s/drafts/%s/file?path=%s", r.apiPrefix, draftID, path),
+		endpoint,
 		bytes.NewReader([]byte(content)),
 		"Content-Type", "text/markdown",
 		"X-Actor", actor,
@@ -186,12 +193,15 @@ func (r *RemoteBackend) DraftWrite(ctx context.Context, draftID, path, content, 
 	var res struct {
 		ETag string `json:"etag"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&res)
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return "", err
+	}
 	return res.ETag, nil
 }
 
 func (r *RemoteBackend) DraftDiff(ctx context.Context, draftID string) (string, error) {
-	resp, err := r.do(ctx, http.MethodGet, fmt.Sprintf("%s/drafts/%s/diff", r.apiPrefix, draftID), nil)
+	endpoint := fmt.Sprintf("%s/drafts/%s/diff", r.apiPrefix, url.PathEscape(draftID))
+	resp, err := r.do(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
 	}
@@ -202,12 +212,15 @@ func (r *RemoteBackend) DraftDiff(ctx context.Context, draftID string) (string, 
 	var res struct {
 		Diff string `json:"diff"`
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&res)
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return "", err
+	}
 	return res.Diff, nil
 }
 
 func (r *RemoteBackend) DraftMerge(ctx context.Context, draftID string) error {
-	resp, err := r.do(ctx, http.MethodPost, fmt.Sprintf("%s/drafts/%s/merge", r.apiPrefix, draftID), nil)
+	endpoint := fmt.Sprintf("%s/drafts/%s/merge", r.apiPrefix, url.PathEscape(draftID))
+	resp, err := r.do(ctx, http.MethodPost, endpoint, nil)
 	if err != nil {
 		return err
 	}
@@ -219,7 +232,8 @@ func (r *RemoteBackend) DraftMerge(ctx context.Context, draftID string) error {
 }
 
 func (r *RemoteBackend) DraftDiscard(ctx context.Context, draftID string) error {
-	resp, err := r.do(ctx, http.MethodDelete, fmt.Sprintf("%s/drafts/%s", r.apiPrefix, draftID), nil)
+	endpoint := fmt.Sprintf("%s/drafts/%s", r.apiPrefix, url.PathEscape(draftID))
+	resp, err := r.do(ctx, http.MethodDelete, endpoint, nil)
 	if err != nil {
 		return err
 	}
