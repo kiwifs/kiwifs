@@ -556,6 +556,7 @@ func (s *Server) setupRoutes() {
 		}
 		h.invalidateGraphCache()
 		h.invalidateMemoryCache()
+		h.invalidateTreeCache()
 	}
 
 	if viewReg != nil {

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -57,7 +58,7 @@ func (h *Handlers) Tree(c echo.Context) error {
 	if path == "" {
 		path = "/"
 	}
-	st, err := storage.BuildTree(c.Request().Context(), h.store, path, maxTreeDepth)
+	ent, err := h.cachedTree(c.Request().Context(), path)
 	if err != nil {
 		if errors.Is(err, storage.ErrPathDenied) {
 			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -67,22 +68,85 @@ func (h *Handlers) Tree(c echo.Context) error {
 		}
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	tree := toTreeEntry(st)
-	h.addPermalinks(tree)
-	body, err := json.Marshal(tree)
-	if err != nil {
-		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
-	}
-	// The walk still runs, but clients polling an unchanged tree get a 304
-	// instead of re-downloading and re-rendering it.
-	sum := sha256.Sum256(body)
-	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
-	c.Response().Header().Set("ETag", etag)
+	c.Response().Header().Set("ETag", ent.etag)
 	c.Response().Header().Set("Cache-Control", "private, no-cache")
-	if etagMatches(c.Request().Header.Get("If-None-Match"), etag) {
+	if etagMatches(c.Request().Header.Get("If-None-Match"), ent.etag) {
 		return c.NoContent(http.StatusNotModified)
 	}
-	return c.JSONBlob(http.StatusOK, body)
+	return c.JSONBlob(http.StatusOK, ent.body)
+}
+
+// treeCacheTTL bounds how stale a cached tree can get from edits the
+// pipeline never sees (files changed on disk with the watcher off). Writes
+// through the pipeline, including watcher-observed ones, invalidate at once.
+var treeCacheTTL = 30 * time.Second
+
+const maxTreeCacheEntries = 256
+
+type treeCacheEntry struct {
+	gen  uint64
+	at   time.Time
+	body []byte
+	etag string
+}
+
+func (h *Handlers) invalidateTreeCache() {
+	h.treeMu.Lock()
+	h.treeGen++
+	h.treeCache = nil
+	h.treeMu.Unlock()
+}
+
+func (h *Handlers) lookupTree(key string) (treeCacheEntry, uint64, bool) {
+	h.treeMu.Lock()
+	defer h.treeMu.Unlock()
+	ent, ok := h.treeCache[key]
+	if ok && ent.gen == h.treeGen && time.Since(ent.at) < treeCacheTTL {
+		return ent, h.treeGen, true
+	}
+	return treeCacheEntry{}, h.treeGen, false
+}
+
+func (h *Handlers) cachedTree(ctx context.Context, path string) (treeCacheEntry, error) {
+	key := strings.Trim(path, "/")
+	if ent, _, ok := h.lookupTree(key); ok {
+		return ent, nil
+	}
+	v, err, _ := h.treeGroup.Do(key, func() (any, error) {
+		ent, gen, ok := h.lookupTree(key)
+		if ok {
+			return ent, nil
+		}
+		st, err := storage.BuildTree(context.WithoutCancel(ctx), h.store, path, maxTreeDepth)
+		if err != nil {
+			return nil, err
+		}
+		tree := toTreeEntry(st)
+		h.addPermalinks(tree)
+		body, err := json.Marshal(tree)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(body)
+		ent = treeCacheEntry{gen: gen, at: time.Now(), body: body, etag: `"` + hex.EncodeToString(sum[:16]) + `"`}
+		h.treeMu.Lock()
+		// A write that landed mid-walk bumped the generation; this result
+		// may predate it, so serve it once but don't keep it.
+		if gen == h.treeGen {
+			if h.treeCache == nil {
+				h.treeCache = make(map[string]treeCacheEntry)
+			}
+			if len(h.treeCache) < maxTreeCacheEntries {
+				h.treeCache[key] = ent
+			}
+		}
+		h.treeMu.Unlock()
+		return ent, nil
+	})
+	if err != nil {
+		return treeCacheEntry{}, err
+	}
+	return v.(treeCacheEntry), nil
 }
 
 // etagMatches reports whether an If-None-Match header (which may list
