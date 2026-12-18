@@ -3,8 +3,11 @@ package api
 import (
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func getTree(t *testing.T, s *Server, inm string) *httptest.ResponseRecorder {
@@ -62,5 +65,32 @@ func TestPutLeadingSlashPath(t *testing.T) {
 	}
 	if strings.Contains(body, `"/probes/x.md"`) {
 		t.Fatalf("tree has a leading-slash spelling: %s", body)
+	}
+}
+
+func TestTree_CacheInvalidation(t *testing.T) {
+	s, dir := buildTestServerWithRoot(t)
+	mustPutFile(t, s, "a.md", "# A\n")
+	if body := getTree(t, s, "").Body.String(); !strings.Contains(body, `"a.md"`) {
+		t.Fatalf("tree missing a.md: %s", body)
+	}
+
+	mustPutFile(t, s, "b.md", "# B\n")
+	if body := getTree(t, s, "").Body.String(); !strings.Contains(body, `"b.md"`) {
+		t.Fatalf("pipeline write not reflected in cached tree: %s", body)
+	}
+
+	// Edits the pipeline never sees are picked up once the TTL lapses.
+	if err := os.WriteFile(filepath.Join(dir, "c.md"), []byte("# C\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if body := getTree(t, s, "").Body.String(); strings.Contains(body, `"c.md"`) {
+		t.Fatalf("expected cached tree before TTL: %s", body)
+	}
+	old := treeCacheTTL
+	treeCacheTTL = time.Nanosecond
+	t.Cleanup(func() { treeCacheTTL = old })
+	if body := getTree(t, s, "").Body.String(); !strings.Contains(body, `"c.md"`) {
+		t.Fatalf("out-of-band file missing after TTL: %s", body)
 	}
 }
