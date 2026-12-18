@@ -1,6 +1,8 @@
 package api
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -67,7 +69,33 @@ func (h *Handlers) Tree(c echo.Context) error {
 	}
 	tree := toTreeEntry(st)
 	h.addPermalinks(tree)
-	return c.JSON(http.StatusOK, tree)
+	body, err := json.Marshal(tree)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
+	}
+	// The walk still runs, but clients polling an unchanged tree get a 304
+	// instead of re-downloading and re-rendering it.
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	c.Response().Header().Set("ETag", etag)
+	c.Response().Header().Set("Cache-Control", "private, no-cache")
+	if etagMatches(c.Request().Header.Get("If-None-Match"), etag) {
+		return c.NoContent(http.StatusNotModified)
+	}
+	return c.JSONBlob(http.StatusOK, body)
+}
+
+// etagMatches reports whether an If-None-Match header (which may list
+// several, possibly weak, tags) matches etag.
+func etagMatches(header, etag string) bool {
+	want := strings.Trim(etag, `"`)
+	for _, tag := range strings.Split(header, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag == "*" || strings.Trim(strings.TrimPrefix(tag, "W/"), `"`) == want {
+			return true
+		}
+	}
+	return false
 }
 
 func toTreeEntry(st *storage.TreeEntry) *treeEntry {

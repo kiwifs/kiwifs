@@ -1,9 +1,30 @@
 package versioning
 
 import (
+	"path"
 	"strconv"
 	"strings"
 )
+
+// RelPath turns a knowledge-base path into the repo-relative form git and
+// the index expect. The API documents paths with a leading "/", but as a
+// git pathspec "/notes/a.md" is filesystem-absolute and fails `git add`.
+func RelPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	return strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(p, "\\", "/")), "/")
+}
+
+func relPaths(ps []string) []string {
+	out := make([]string, 0, len(ps))
+	for _, p := range ps {
+		if r := RelPath(p); r != "" {
+			out = append(out, r)
+		}
+	}
+	return out
+}
 
 // UnquotePath returns the real path for a path field printed by git without
 // -z. Git wraps a name that has non-ASCII bytes, quotes, backslashes or

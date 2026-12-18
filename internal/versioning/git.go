@@ -238,6 +238,7 @@ func (g *Git) output(ctx context.Context, name string, args ...string) (string, 
 // pipeline's writeMu funnels every Write/Delete/BulkWrite through one
 // goroutine at a time, so Git holds no inner lock.
 func (g *Git) Commit(ctx context.Context, path, actor, message string) error {
+	path = RelPath(path)
 	abs := filepath.Join(g.root, path)
 	if _, err := os.Stat(abs); err == nil {
 		if err := g.run(ctx, "git", "add", "--", path); err != nil {
@@ -270,6 +271,7 @@ func (g *Git) Commit(ctx context.Context, path, actor, message string) error {
 // This handles all path states: new, modified, deleted, and stale
 // journal entries from a previous crash.
 func (g *Git) BulkCommit(ctx context.Context, paths []string, actor, message string) error {
+	paths = relPaths(paths)
 	if len(paths) == 0 {
 		return nil
 	}
@@ -322,6 +324,7 @@ func (g *Git) BulkCommit(ctx context.Context, paths []string, actor, message str
 // commit leaves the index claiming those files were modified, and the
 // next unrelated commit picks them up.
 func (g *Git) Unstage(ctx context.Context, paths []string) error {
+	paths = relPaths(paths)
 	if len(paths) == 0 {
 		return nil
 	}
@@ -340,6 +343,7 @@ func (g *Git) Unstage(ctx context.Context, paths []string) error {
 // CommitDelete records a path's removal. Caller must serialise
 // (Pipeline.writeMu).
 func (g *Git) CommitDelete(ctx context.Context, path, actor string) error {
+	path = RelPath(path)
 	// `git rm --force` stages the deletion. It may fail if the path is
 	// already untracked (e.g. this is a trailing filesystem event after an
 	// API-side delete that already ran both rm and commit) — in that case
@@ -361,6 +365,7 @@ func (g *Git) CommitDelete(ctx context.Context, path, actor string) error {
 }
 
 func (g *Git) Log(ctx context.Context, path string) ([]Version, error) {
+	path = RelPath(path)
 	out, err := g.output(ctx, "git", "log",
 		"--pretty=format:%H\t%ai\t%an\t%s",
 		"--", path)
@@ -390,6 +395,7 @@ func (g *Git) Log(ctx context.Context, path string) ([]Version, error) {
 }
 
 func (g *Git) Show(ctx context.Context, path, hash string) ([]byte, error) {
+	path = RelPath(path)
 	if strings.ContainsAny(path, "\n\r:") {
 		return nil, fmt.Errorf("invalid path: must not contain newlines or colons")
 	}
@@ -404,6 +410,7 @@ func (g *Git) Show(ctx context.Context, path, hash string) ([]byte, error) {
 }
 
 func (g *Git) Diff(ctx context.Context, path, fromHash, toHash string) (string, error) {
+	path = RelPath(path)
 	if !ValidRef(fromHash) || !ValidRef(toHash) {
 		return "", ErrInvalidRef
 	}
@@ -412,6 +419,7 @@ func (g *Git) Diff(ctx context.Context, path, fromHash, toHash string) (string, 
 
 // WordDiff returns a word-level diff using git's porcelain word-diff format.
 func (g *Git) WordDiff(ctx context.Context, path, fromHash, toHash string) (string, error) {
+	path = RelPath(path)
 	if !ValidRef(fromHash) || !ValidRef(toHash) {
 		return "", ErrInvalidRef
 	}
@@ -423,6 +431,7 @@ func (g *Git) GC(ctx context.Context) error {
 }
 
 func (g *Git) Blame(ctx context.Context, path string) ([]BlameLine, error) {
+	path = RelPath(path)
 	out, err := g.output(ctx, "git", "blame", "--porcelain", "--", path)
 	if err != nil {
 		// Untracked or empty file — no blame data yet.

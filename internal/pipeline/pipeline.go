@@ -176,6 +176,13 @@ type Pipeline struct {
 	// echo when the content hash matches what we just wrote.
 	inflight sync.Map // map[string]inflightEntry
 
+	// lastWrite remembers the etag of the last "write" event per path so a
+	// byte-identical rewrite (or its fsnotify echo) is a no-op instead of
+	// another commit, reindex and event. Unlike inflight it doesn't expire;
+	// it is bounded by maxLastWrite instead.
+	lastWriteMu sync.Mutex
+	lastWrite   map[string]string
+
 	// uncommittedLog is the path to .kiwi/state/uncommitted.log. When a
 	// versioner commit fails after a successful storage write, the path is
 	// appended here so it can be retried on the next successful commit or
@@ -415,6 +422,15 @@ func (p *Pipeline) commitAndTrack(ctx context.Context, path, actor string) {
 // fires the cache-invalidation callback (if any) so layers caching derived
 // views — like the graph endpoint — can drop their entries on any write.
 func (p *Pipeline) broadcast(ev events.Event) {
+	ev.Path = cleanPath(ev.Path)
+	if len(ev.Paths) > 0 {
+		paths := make([]string, len(ev.Paths))
+		for i, pa := range ev.Paths {
+			paths[i] = cleanPath(pa)
+		}
+		ev.Paths = paths
+	}
+	p.rememberEvent(ev)
 	if p.Hub != nil {
 		p.Hub.Broadcast(ev)
 	}
@@ -437,6 +453,50 @@ func (p *Pipeline) broadcast(ev events.Event) {
 			p.OnWebhook(ev.Op, pa, ev.Actor)
 		}
 	}
+}
+
+const maxLastWrite = 8192
+
+func (p *Pipeline) rememberEvent(ev events.Event) {
+	p.lastWriteMu.Lock()
+	defer p.lastWriteMu.Unlock()
+	if ev.Op == "write" && ev.Path != "" && ev.ETag != "" {
+		if p.lastWrite == nil {
+			p.lastWrite = make(map[string]string)
+		}
+		if _, ok := p.lastWrite[ev.Path]; !ok && len(p.lastWrite) >= maxLastWrite {
+			for k := range p.lastWrite {
+				delete(p.lastWrite, k)
+				break
+			}
+		}
+		p.lastWrite[ev.Path] = ev.ETag
+		return
+	}
+	// Anything else touching a path (delete, rename, bulk, a write without
+	// an etag) makes the remembered etag untrustworthy.
+	if ev.Path != "" {
+		delete(p.lastWrite, ev.Path)
+	}
+	for _, pa := range ev.Paths {
+		delete(p.lastWrite, pa)
+	}
+}
+
+func (p *Pipeline) wroteLast(path, etag string) bool {
+	p.lastWriteMu.Lock()
+	defer p.lastWriteMu.Unlock()
+	return etag != "" && p.lastWrite[path] == etag
+}
+
+// unchanged reports whether content is what the last write event for path
+// carried and is still what's on disk, i.e. writing it again changes nothing.
+func (p *Pipeline) unchanged(ctx context.Context, path, etag string) bool {
+	if !p.wroteLast(path, etag) {
+		return false
+	}
+	current, err := p.Store.Read(ctx, path)
+	return err == nil && ETag(current) == etag
 }
 
 // inflightEntry tracks recent writes for fsnotify echo suppression.
@@ -526,6 +586,7 @@ const StreamInMemoryThreshold = 16 * 1024 * 1024
 // WriteStream persists a large payload by spooling to a temp file. Small
 // payloads (< StreamInMemoryThreshold) fall back to Write.
 func (p *Pipeline) WriteStream(ctx context.Context, path string, body io.Reader, sizeHint int64, actor string) (Result, error) {
+	path = cleanPath(path)
 	if path == "" {
 		return Result{}, fmt.Errorf("path is required")
 	}
@@ -649,6 +710,7 @@ func (p *Pipeline) WriteStream(ctx context.Context, path string, body io.Reader,
 // store write — without that the check is TOCTOU and two stale-ETag
 // writers can both win.
 func (p *Pipeline) WriteWithOpts(ctx context.Context, path string, content []byte, actor string, opts WriteOpts) (Result, error) {
+	path = cleanPath(path)
 	if path == "" {
 		return Result{}, fmt.Errorf("path is required")
 	}
@@ -703,6 +765,9 @@ func (p *Pipeline) WriteWithOpts(ctx context.Context, path string, content []byt
 			return Result{}, wrapValidateWriteErr(err)
 		}
 	}
+	if etag := ETag(content); p.unchanged(ctx, path, etag) {
+		return Result{Path: path, ETag: etag}, nil
+	}
 	// Mark before the disk write so the fsnotify event fires while the
 	// entry is already visible — otherwise a fast watcher could observe
 	// before we record it. We stamp the etag so a delayed fsnotify batch
@@ -726,13 +791,14 @@ func (p *Pipeline) WriteWithOpts(ctx context.Context, path string, content []byt
 // Observe runs pipeline side effects (versioning, search, links, SSE) without
 // writing to disk — used by the fsnotify watcher when the file already exists.
 func (p *Pipeline) Observe(ctx context.Context, path string, content []byte, actor string) Result {
+	path = cleanPath(path)
 	etag := ETag(content)
 	// Echo suppression, two layers:
 	//   1. Time-based: we just wrote this path within inflightWindow.
 	//   2. Content-based: we just wrote this exact content — even if the
 	//      window expired, re-running indexing would only waste CPU and
 	//      emit a duplicate commit.
-	if p.isInflight(path) || p.isInflightEtag(path, etag) {
+	if p.isInflight(path) || p.isInflightEtag(path, etag) || p.wroteLast(path, etag) {
 		return Result{Path: path, ETag: etag}
 	}
 	if err := ctx.Err(); err != nil {
@@ -754,6 +820,7 @@ func (p *Pipeline) Observe(ctx context.Context, path string, content []byte, act
 // ObserveDelete is the sibling of Observe for out-of-band deletions: the
 // file is already gone, we just need every index to catch up.
 func (p *Pipeline) ObserveDelete(ctx context.Context, path, actor string) {
+	path = cleanPath(path)
 	if p.isInflight(path) {
 		return
 	}
@@ -781,6 +848,7 @@ const maxFileSize = 64 * 1024 * 1024 // 64 MiB
 // it is created with just the new content. The operation runs inside writeMu
 // so there is no read-modify-write race window.
 func (p *Pipeline) Append(ctx context.Context, path, content, separator, actor string) (Result, error) {
+	path = cleanPath(path)
 	if path == "" {
 		return Result{}, fmt.Errorf("path is required")
 	}
@@ -862,6 +930,37 @@ func (p *Pipeline) BulkWrite(ctx context.Context, files []struct {
 	return p.BulkWriteIfMatch(ctx, files, nil, actor, message)
 }
 
+// cleanPath gives every path one spelling ("notes/a.md", not "/notes/a.md")
+// before it reaches storage, the index, git and events, so a client that
+// sends the documented leading slash and the file watcher agree.
+func cleanPath(p string) string {
+	return versioning.RelPath(p)
+}
+
+func cleanBulkPaths(files []struct {
+	Path    string
+	Content []byte
+}, ifMatch map[string]string) ([]struct {
+	Path    string
+	Content []byte
+}, map[string]string) {
+	out := make([]struct {
+		Path    string
+		Content []byte
+	}, len(files))
+	for i, f := range files {
+		out[i].Path, out[i].Content = cleanPath(f.Path), f.Content
+	}
+	if ifMatch == nil {
+		return out, nil
+	}
+	im := make(map[string]string, len(ifMatch))
+	for k, v := range ifMatch {
+		im[cleanPath(k)] = v
+	}
+	return out, im
+}
+
 // BulkWriteIfMatch is BulkWrite with per-file If-Match preconditions, keyed
 // by path. They are checked inside the write lock, all before anything is
 // written, so one stale file fails the whole batch with ErrConflict.
@@ -876,6 +975,7 @@ func (p *Pipeline) BulkWriteIfMatch(ctx context.Context, files []struct {
 		return nil, err
 	}
 	actor = coalesce(actor)
+	files, ifMatch = cleanBulkPaths(files, ifMatch)
 	for i, f := range files {
 		if f.Path == "" {
 			return nil, fmt.Errorf("files[%d].path is required", i)
@@ -1045,6 +1145,7 @@ func (p *Pipeline) BulkWriteIfMatch(ctx context.Context, files []struct {
 // writeMu acquisition and a single git commit, so a crash between the two
 // can't leave duplicated or lost content.
 func (p *Pipeline) Rename(ctx context.Context, oldPath, newPath, actor string) (Result, error) {
+	oldPath, newPath = cleanPath(oldPath), cleanPath(newPath)
 	if oldPath == "" || newPath == "" {
 		return Result{}, fmt.Errorf("both oldPath and newPath are required")
 	}
@@ -1130,6 +1231,7 @@ func (p *Pipeline) workspacePath(userPath string) (string, error) {
 // changed. With updateLinks false the file moves and references are left
 // exactly as written.
 func (p *Pipeline) RenameWithLinks(ctx context.Context, oldPath, newPath, actor string, updateLinks bool) (Result, []string, error) {
+	oldPath, newPath = cleanPath(oldPath), cleanPath(newPath)
 	if oldPath == "" || newPath == "" {
 		return Result{}, nil, fmt.Errorf("both oldPath and newPath are required")
 	}
@@ -1173,6 +1275,7 @@ func (p *Pipeline) RenameWithLinks(ctx context.Context, oldPath, newPath, actor 
 // expects, and references to it stay valid because it keeps its path.
 // Otherwise it is RenameWithLinks.
 func (p *Pipeline) RenameReplacing(ctx context.Context, oldPath, newPath, actor string) (Result, []string, error) {
+	oldPath, newPath = cleanPath(oldPath), cleanPath(newPath)
 	to, err := p.workspacePath(newPath)
 	if err != nil {
 		return Result{}, nil, err
@@ -1192,6 +1295,7 @@ type RenameDirResult struct {
 
 // RenameDir moves a directory without touching references to its files.
 func (p *Pipeline) RenameDir(ctx context.Context, from, to, actor string) (int, error) {
+	from, to = cleanPath(from), cleanPath(to)
 	res, err := p.RenameDirWithLinks(ctx, from, to, actor, false)
 	if err != nil {
 		return 0, err
@@ -1211,6 +1315,7 @@ var ErrDirNotEmpty = errors.New("destination directory is not empty")
 // hidden files storage cannot move (an .obsidian/ inside it), in which case
 // the folder is renamed on disk and the moved pages committed and reindexed.
 func (p *Pipeline) RenameDirPOSIX(ctx context.Context, from, to, actor string) error {
+	from, to = cleanPath(from), cleanPath(to)
 	src, err := p.workspacePath(from)
 	if err != nil {
 		return err
@@ -1290,6 +1395,7 @@ func hasHiddenData(abs string) bool {
 // inside the moved pages are fixed too, since their own location changes.
 // The folder left behind is removed once nothing but junk remains in it.
 func (p *Pipeline) RenameDirWithLinks(ctx context.Context, from, to, actor string, updateLinks bool) (RenameDirResult, error) {
+	from, to = cleanPath(from), cleanPath(to)
 	if from == "" || to == "" {
 		return RenameDirResult{}, fmt.Errorf("both from and to are required")
 	}
@@ -1357,6 +1463,7 @@ func (p *Pipeline) RenameDirWithLinks(ctx context.Context, from, to, actor strin
 // DeferredDelete records a deletion in git and removes from indexes, without
 // attempting to delete the file from disk (caller already handled that).
 func (p *Pipeline) DeferredDelete(ctx context.Context, path, actor string) {
+	path = cleanPath(path)
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	if err := p.Versioner.CommitDelete(ctx, path, actor); err != nil {
@@ -1373,6 +1480,7 @@ func (p *Pipeline) DeferredDelete(ctx context.Context, path, actor string) {
 // Delete removes a file and fans out to versioner, searcher, linker, and
 // the SSE hub. Missing files are reported via the storage error unchanged.
 func (p *Pipeline) Delete(ctx context.Context, path, actor string) error {
+	path = cleanPath(path)
 	if path == "" {
 		return fmt.Errorf("path is required")
 	}
@@ -1403,6 +1511,7 @@ func (p *Pipeline) Delete(ctx context.Context, path, actor string) error {
 
 // CreateSymlink creates a real OS symlink on disk and commits it via git.
 func (p *Pipeline) CreateSymlink(ctx context.Context, path, target, actor string) error {
+	path = cleanPath(path)
 	if path == "" {
 		return fmt.Errorf("path is required")
 	}
@@ -1507,6 +1616,9 @@ func checkLinkTarget(root, dir, target string) error {
 // indexing. Used when the caller has already handled storage and indexing
 // (e.g., NFS directory rename) but needs a serialised git commit.
 func (p *Pipeline) BulkCommitOnly(ctx context.Context, paths []string, actor, message string) {
+	for i := range paths {
+		paths[i] = cleanPath(paths[i])
+	}
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	if err := p.Versioner.BulkCommit(ctx, paths, actor, message); err != nil {
@@ -1521,6 +1633,7 @@ func (p *Pipeline) BulkCommitOnly(ctx context.Context, paths []string, actor, me
 // Used for .kiwi/ metadata files (config.toml, templates) that should be
 // version-tracked but don't belong in the search or vector index.
 func (p *Pipeline) CommitOnly(ctx context.Context, path, actor, message string) {
+	path = cleanPath(path)
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	if err := p.Versioner.Commit(ctx, path, actor, message); err != nil {
