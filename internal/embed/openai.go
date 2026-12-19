@@ -50,10 +50,15 @@ func NewOpenAI(apiKey, model, baseURL string, dims int) (*OpenAI, error) {
 
 func (e *OpenAI) Dimensions() int { return e.dims }
 
+// openAIMaxBatch is the most inputs one request may carry: the API caps a request at 2048 inputs / ~300k tokens, and
+// Azure-style deployments accept far fewer, so stay well below both.
+const openAIMaxBatch = 256
+
 func (e *OpenAI) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	if len(texts) == 0 {
-		return nil, nil
-	}
+	return embedInBatches(ctx, texts, openAIMaxBatch, e.embedBatch)
+}
+
+func (e *OpenAI) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	body, err := json.Marshal(map[string]any{
 		"model": e.model,
 		"input": texts,

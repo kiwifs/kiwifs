@@ -75,10 +75,14 @@ func NewVertex(ctx context.Context, project, location, model, credentialsFile st
 
 func (e *Vertex) Dimensions() int { return e.dims }
 
+// vertexMaxBatch is the most inputs one request may carry: Vertex predict accepts at most 250 instances per call.
+const vertexMaxBatch = 250
+
 func (e *Vertex) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	if len(texts) == 0 {
-		return nil, nil
-	}
+	return embedInBatches(ctx, texts, vertexMaxBatch, e.embedBatch)
+}
+
+func (e *Vertex) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	instances := make([]map[string]string, len(texts))
 	for i, t := range texts {
 		instances[i] = map[string]string{"content": t}
