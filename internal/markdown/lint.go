@@ -581,13 +581,14 @@ func itoa(n int) string {
 	return strconv.Itoa(n)
 }
 
-var yamlErrLine = regexp.MustCompile(`line (\d+):`)
+var (
+	yamlErrLine   = regexp.MustCompile(`line (\d+):`)
+	yamlParserErr = regexp.MustCompile(`did not find expected (key|node content|'[-,])`)
+)
 
 // yamlErrorFileLine maps the frontmatter-relative line in a YAML error to a
 // line of the whole file, accounting for the opening "---". Falls back to 2
 // (the first frontmatter line) when the error carries no line.
-var yamlParserErr = regexp.MustCompile(`did not find expected (key|node content|'[-,])`)
-
 func yamlErrorFileLine(err error) int {
 	if m := yamlErrLine.FindStringSubmatch(err.Error()); m != nil {
 		if n, convErr := strconv.Atoi(m[1]); convErr == nil && n > 0 {
