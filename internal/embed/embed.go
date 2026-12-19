@@ -34,6 +34,9 @@ func truncate(s string, n int) string {
 // per request would otherwise fail the whole ingest with a 400. Token usage
 // is reported per request, so the totals add up across batches.
 func embedInBatches(ctx context.Context, texts []string, max int, embedBatch func(context.Context, []string) ([][]float32, error)) ([][]float32, error) {
+	if len(texts) == 0 {
+		return nil, nil
+	}
 	if len(texts) <= max {
 		return embedBatch(ctx, texts)
 	}

@@ -70,6 +70,17 @@ func TestEmbedSplitsLargeDocumentIntoProviderSizedRequests(t *testing.T) {
 	}
 }
 
+func TestEmbedEmptyInputSendsNoRequest(t *testing.T) {
+	called := false
+	_, err := embedInBatches(context.Background(), nil, 2, func(context.Context, []string) ([][]float32, error) {
+		called = true
+		return nil, nil
+	})
+	if err != nil || called {
+		t.Fatalf("empty input: err=%v, request sent=%v", err, called)
+	}
+}
+
 func vecList(n int) string {
 	items := make([]string, n)
 	for i := range items {
