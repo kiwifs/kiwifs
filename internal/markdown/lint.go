@@ -48,7 +48,7 @@ func LintMarkdownWithOptions(content []byte, opts FenceOptions) []LintIssue {
 		if err := yaml.Unmarshal(fm, &parsed); err != nil {
 			issues = append(issues, LintIssue{
 				Rule:     "frontmatter-yaml-invalid",
-				Line:     1,
+				Line:     yamlErrorFileLine(err),
 				Message:  "YAML parse error in frontmatter: " + err.Error(),
 				Severity: "error",
 			})
@@ -579,4 +579,18 @@ func nodeLineNumber(src []byte, n ast.Node) int {
 
 func itoa(n int) string {
 	return strconv.Itoa(n)
+}
+
+var yamlErrLine = regexp.MustCompile(`line (\d+):`)
+
+// yamlErrorFileLine maps the frontmatter-relative line in a YAML error to a
+// line of the whole file, accounting for the opening "---". Falls back to 1
+// when the error carries no line.
+func yamlErrorFileLine(err error) int {
+	if m := yamlErrLine.FindStringSubmatch(err.Error()); m != nil {
+		if n, convErr := strconv.Atoi(m[1]); convErr == nil && n > 0 {
+			return n + 1
+		}
+	}
+	return 1
 }
