@@ -53,8 +53,20 @@ export interface ClockMember {
 
 type Listener = () => void;
 
+interface ClockScope {
+  key: string;
+  clocks: Map<string, Clock>;
+  anonymousCount: number;
+  privateCount: number;
+  anonymousIds: WeakMap<object, string>;
+  privateIds: WeakMap<object, string>;
+  /** The clock holding the bare `step` key on this page. */
+  legacyOwner: string | null;
+}
+
 interface Clock {
   id: string;
+  scope: ClockScope;
   kind: ClockKind;
   step: number;
   playing: boolean;
@@ -72,16 +84,28 @@ interface Clock {
   timerKey: string;
 }
 
+const DEFAULT_SCOPE = "";
 const LEGACY_KEY = "step";
 const DEFAULT_INTERVAL = 600;
 
-const clocks = new Map<string, Clock>();
-let anonymousCount = 0;
-let privateCount = 0;
-let anonymousIds = new WeakMap<object, string>();
-let privateIds = new WeakMap<object, string>();
-/** The clock holding the bare `step` key on this page. */
-let legacyOwner: string | null = null;
+const clockScopes = new Map<string, ClockScope>();
+
+function scopeOf(key = DEFAULT_SCOPE): ClockScope {
+  let s = clockScopes.get(key);
+  if (!s) {
+    s = {
+      key,
+      clocks: new Map(),
+      anonymousCount: 0,
+      privateCount: 0,
+      anonymousIds: new WeakMap(),
+      privateIds: new WeakMap(),
+      legacyOwner: null,
+    };
+    clockScopes.set(key, s);
+  }
+  return s;
+}
 
 // ── Hash plumbing ───────────────────────────────────────────────────────────
 
@@ -162,9 +186,11 @@ function scheduleHashWrite(key: string | null, step: number) {
   writeTimer = setTimeout(flushHash, 150);
 }
 
-/** An in-page `<a href="#?step=5">` moves the clock it names. */
+/** An in-page `<a href="#?step=5">` moves the clock it names on the primary page. */
 function onHashChange() {
-  for (const clock of [...clocks.values()]) {
+  const primary = clockScopes.get(DEFAULT_SCOPE);
+  if (!primary) return;
+  for (const clock of [...primary.clocks.values()]) {
     const step = readHashStep(clock.hashKey);
     if (step != null) seekClock(clock.id, step);
   }
@@ -220,9 +246,9 @@ function breakpointAt(c: Clock, step: number): boolean {
  * claimed the bare `step` key would swallow every legacy link on the page.
  */
 function adoptHashKey(c: Clock, total: number) {
-  if (c.hashKey !== null || c.kind === "private" || total <= 1) return;
-  if (c.kind === "anonymous" && legacyOwner === null) {
-    legacyOwner = c.id;
+  if (c.hashKey !== null || c.kind === "private" || total <= 1 || c.scope.key !== DEFAULT_SCOPE) return;
+  if (c.kind === "anonymous" && c.scope.legacyOwner === null) {
+    c.scope.legacyOwner = c.id;
     c.hashKey = LEGACY_KEY;
   } else {
     c.hashKey = `${LEGACY_KEY}.${c.id}`;
@@ -252,7 +278,7 @@ function syncTimer(c: Clock, total: number) {
 function tick(c: Clock) {
   c.timer = null;
   c.timerKey = "";
-  if (clocks.get(c.id) !== c || !c.playing) return;
+  if (c.scope.clocks.get(c.id) !== c || !c.playing) return;
   if (!isBlocked(c)) {
     const total = totalOf(c);
     c.step = c.step >= total - 1 ? 0 : c.step + 1;
@@ -287,10 +313,12 @@ function refresh(c: Clock) {
   for (const fn of [...c.listeners]) fn();
 }
 
-function create(id: string, kind: ClockKind): Clock {
-  listenForHashChanges();
+function create(id: string, kind: ClockKind, scopeKey: string): Clock {
+  if (scopeKey === DEFAULT_SCOPE) listenForHashChanges();
+  const s = scopeOf(scopeKey);
   const clock: Clock = {
     id,
+    scope: s,
     kind,
     step: 0,
     playing: false,
@@ -303,7 +331,7 @@ function create(id: string, kind: ClockKind): Clock {
     timerKey: "",
     snapshot: { id, step: 0, playing: false, speed: 1, total: 1, blocked: false },
   };
-  clocks.set(id, clock);
+  s.clocks.set(id, clock);
   return clock;
 }
 
@@ -312,20 +340,22 @@ function kindOf(named: boolean | ClockKind): ClockKind {
   return named ? "named" : "anonymous";
 }
 
-function ensure(id: string, named: boolean | ClockKind): Clock {
-  return clocks.get(id) ?? create(id, kindOf(named));
+function ensure(id: string, named: boolean | ClockKind, scope = DEFAULT_SCOPE): Clock {
+  return scopeOf(scope).clocks.get(id) ?? create(id, kindOf(named), scope);
 }
 
 function drop(c: Clock) {
   if (c.timer != null) clearTimeout(c.timer);
   c.timer = null;
-  clocks.delete(c.id);
-  if (legacyOwner === c.id) legacyOwner = null;
+  const s = c.scope;
+  s.clocks.delete(c.id);
+  if (s.legacyOwner === c.id) s.legacyOwner = null;
   // With nothing left on the page the next widget is the first again, so a
   // remount (closing the editor, say) hands out the same ids and keys.
-  if (clocks.size === 0) {
-    anonymousCount = 0;
-    anonymousIds = new WeakMap();
+  if (s.clocks.size === 0) {
+    s.anonymousCount = 0;
+    s.anonymousIds = new WeakMap();
+    if (s.key !== DEFAULT_SCOPE) clockScopes.delete(s.key);
   }
 }
 
@@ -336,37 +366,40 @@ function drop(c: Clock) {
 function releaseIfEmpty(c: Clock) {
   if (c.members.size > 0 || c.listeners.size > 0) return;
   queueMicrotask(() => {
-    if (clocks.get(c.id) === c && c.members.size === 0 && c.listeners.size === 0) drop(c);
+    if (c.scope.clocks.get(c.id) === c && c.members.size === 0 && c.listeners.size === 0) drop(c);
   });
 }
 
 /** An id for a widget that did not name its clock. Stable within a page. */
-export function nextAnonymousClockId(): string {
+export function nextAnonymousClockId(scope = DEFAULT_SCOPE): string {
+  const s = scopeOf(scope);
   let id: string;
   do {
-    anonymousCount += 1;
-    id = `w${anonymousCount}`;
-  } while (clocks.has(id));
+    s.anonymousCount += 1;
+    id = `w${s.anonymousCount}`;
+  } while (s.clocks.has(id));
   return id;
 }
 
 /** The anonymous clock id for one hook instance, allocated once per page. */
-export function anonymousClockId(member: object): string {
-  let id = anonymousIds.get(member);
+export function anonymousClockId(member: object, scope = DEFAULT_SCOPE): string {
+  const s = scopeOf(scope);
+  let id = s.anonymousIds.get(member);
   if (!id) {
-    id = nextAnonymousClockId();
-    anonymousIds.set(member, id);
+    id = nextAnonymousClockId(scope);
+    s.anonymousIds.set(member, id);
   }
   return id;
 }
 
 /** A clock id that is never written to the URL and never shared. */
-export function privateClockId(member: object): string {
-  let id = privateIds.get(member);
+export function privateClockId(member: object, scope = DEFAULT_SCOPE): string {
+  const s = scopeOf(scope);
+  let id = s.privateIds.get(member);
   if (!id) {
-    privateCount += 1;
-    id = `~p${privateCount}`;
-    privateIds.set(member, id);
+    s.privateCount += 1;
+    id = `~p${s.privateCount}`;
+    s.privateIds.set(member, id);
   }
   return id;
 }
@@ -381,8 +414,9 @@ export function joinClock(
   named: boolean | ClockKind,
   member: object,
   spec: number | ClockMember,
+  scope = DEFAULT_SCOPE,
 ): ClockSnapshot {
-  const clock = ensure(id, named);
+  const clock = ensure(id, named, scope);
   const next: ClockMember = typeof spec === "number" ? { total: spec } : { ...spec };
   next.total = Math.max(1, Math.floor(next.total) || 1);
   clock.members.set(member, next);
@@ -390,15 +424,15 @@ export function joinClock(
   return clock.snapshot;
 }
 
-export function leaveClock(id: string, member: object) {
-  const clock = clocks.get(id);
+export function leaveClock(id: string, member: object, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock || !clock.members.delete(member)) return;
   refresh(clock);
   releaseIfEmpty(clock);
 }
 
-export function subscribeClock(id: string, named: boolean | ClockKind, fn: Listener): () => void {
-  const clock = ensure(id, named);
+export function subscribeClock(id: string, named: boolean | ClockKind, fn: Listener, scope = DEFAULT_SCOPE): () => void {
+  const clock = ensure(id, named, scope);
   clock.listeners.add(fn);
   return () => {
     clock.listeners.delete(fn);
@@ -408,26 +442,26 @@ export function subscribeClock(id: string, named: boolean | ClockKind, fn: Liste
 
 const EMPTY: ClockSnapshot = { id: "", step: 0, playing: false, speed: 1, total: 1, blocked: false };
 
-export function clockSnapshot(id: string): ClockSnapshot {
-  return clocks.get(id)?.snapshot ?? EMPTY;
+export function clockSnapshot(id: string, scope = DEFAULT_SCOPE): ClockSnapshot {
+  return clockScopes.get(scope)?.clocks.get(id)?.snapshot ?? EMPTY;
 }
 
 /** Whether a clock by this id exists on the page. */
-export function hasClock(id: string): boolean {
-  return clocks.has(id);
+export function hasClock(id: string, scope = DEFAULT_SCOPE): boolean {
+  return clockScopes.get(scope)?.clocks.has(id) ?? false;
 }
 
 /** The URL key a clock reads and writes, or null if it has none. */
-export function clockHashKey(id: string): string | null {
-  return clocks.get(id)?.hashKey ?? null;
+export function clockHashKey(id: string, scope = DEFAULT_SCOPE): string | null {
+  return clockScopes.get(scope)?.clocks.get(id)?.hashKey ?? null;
 }
 
 /**
  * True once, for the widget that should scroll itself into view because the
  * reader arrived on a `#?step=` link.
  */
-export function consumeDeepLink(id: string): boolean {
-  const clock = clocks.get(id);
+export function consumeDeepLink(id: string, scope = DEFAULT_SCOPE): boolean {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock?.deepLinked) return false;
   clock.deepLinked = false;
   return true;
@@ -440,52 +474,52 @@ export interface SeekOptions {
   persist?: boolean;
 }
 
-export function seekClock(id: string, step: number, opts: SeekOptions = {}) {
-  const clock = clocks.get(id);
+export function seekClock(id: string, step: number, opts: SeekOptions = {}, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock) return;
   const total = totalOf(clock);
   const next = Math.max(0, Math.min(Math.round(step), total - 1));
-  if (opts.persist) scheduleHashWrite(clock.hashKey, next);
+  if (opts.persist && scope === DEFAULT_SCOPE) scheduleHashWrite(clock.hashKey, next);
   if (next === clock.step) return;
   clock.step = next;
-  if (opts.persist) persistence?.write(clock.id, next);
+  if (opts.persist && scope === DEFAULT_SCOPE) persistence?.write(clock.id, next);
   refresh(clock);
 }
 
 /** One step forward or back. Forward is refused while a member is blocked. */
-export function stepClock(id: string, delta: number, opts: SeekOptions = {}) {
-  const clock = clocks.get(id);
+export function stepClock(id: string, delta: number, opts: SeekOptions = {}, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock) return;
   if (delta > 0 && isBlocked(clock)) return;
-  seekClock(id, clock.step + delta, opts);
+  seekClock(id, clock.step + delta, opts, scope);
 }
 
 /** Start autoplay, rewinding first if a non-looping clock sits at its end. */
-export function playClock(id: string) {
-  const clock = clocks.get(id);
+export function playClock(id: string, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock || isBlocked(clock)) return;
-  if (!loops(clock) && clock.step >= totalOf(clock) - 1) seekClock(id, 0, { persist: true });
-  setClockPlaying(id, true);
+  if (!loops(clock) && clock.step >= totalOf(clock) - 1) seekClock(id, 0, { persist: true }, scope);
+  setClockPlaying(id, true, scope);
 }
 
-export function setClockPlaying(id: string, playing: boolean) {
-  const clock = clocks.get(id);
+export function setClockPlaying(id: string, playing: boolean, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock || clock.playing === playing) return;
   clock.playing = playing;
   refresh(clock);
 }
 
-export function setClockSpeed(id: string, speed: number) {
-  const clock = clocks.get(id);
+export function setClockSpeed(id: string, speed: number, scope = DEFAULT_SCOPE) {
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   if (!clock || clock.speed === speed) return;
   clock.speed = speed;
   refresh(clock);
 }
 
 /** The shareable URL for this clock's current step. */
-export function clockStepLink(id: string): string {
-  if (typeof window === "undefined") return "";
-  const clock = clocks.get(id);
+export function clockStepLink(id: string, scope = DEFAULT_SCOPE): string {
+  if (typeof window === "undefined" || scope !== DEFAULT_SCOPE) return "";
+  const clock = clockScopes.get(scope)?.clocks.get(id);
   const { origin, pathname, search, hash } = window.location;
   const entries: [string, number][] = clock?.hashKey ? [[clock.hashKey, clock.step]] : [];
   return `${origin}${pathname}${search}${withSteps(hash, entries)}`;
@@ -512,24 +546,33 @@ export function setClockPersistence(p: ClockPersistence | null) {
 }
 
 /**
- * Forget every clock, the anonymous counter and any pending URL write. A page
- * navigation calls this; the workspace's persistence setting survives it.
+ * Forget every clock, the anonymous counter and any pending URL write for
+ * `scope`. A page navigation calls this; the workspace's persistence setting
+ * survives it.
  */
-export function resetClocks() {
-  for (const clock of clocks.values()) {
-    if (clock.timer != null) clearTimeout(clock.timer);
-    clock.timer = null;
+export function resetClocks(scope?: string) {
+  const key = typeof scope === "string" ? scope : DEFAULT_SCOPE;
+  const s = clockScopes.get(key);
+  if (s) {
+    for (const clock of s.clocks.values()) {
+      if (clock.timer != null) clearTimeout(clock.timer);
+      clock.timer = null;
+    }
+    s.clocks.clear();
+    s.anonymousCount = 0;
+    s.privateCount = 0;
+    s.anonymousIds = new WeakMap();
+    s.privateIds = new WeakMap();
+    s.legacyOwner = null;
+    if (key !== DEFAULT_SCOPE) clockScopes.delete(key);
   }
-  clocks.clear();
-  anonymousCount = 0;
-  anonymousIds = new WeakMap();
-  privateIds = new WeakMap();
-  legacyOwner = null;
-  writeQueue.clear();
-  writePath = null;
-  if (writeTimer != null) {
-    clearTimeout(writeTimer);
-    writeTimer = null;
+  if (key === DEFAULT_SCOPE) {
+    writeQueue.clear();
+    writePath = null;
+    if (writeTimer != null) {
+      clearTimeout(writeTimer);
+      writeTimer = null;
+    }
   }
 }
 

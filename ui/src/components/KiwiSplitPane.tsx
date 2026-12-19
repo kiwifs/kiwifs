@@ -3,14 +3,14 @@ import { Columns2, History, X } from "lucide-react";
 import { api, type TreeEntry, type Version } from "@kw/lib/api";
 import type { EditorMode } from "@kw/lib/editorMode";
 import { formatChordDisplay, matchBoundAction, type KeybindingAction } from "@kw/lib/kiwiKeybindings";
-import { enterPageScope, leavePageScope } from "@kw/lib/pageScope";
+import { clearPageScope, enterPageScope, leavePageScope, SPLIT_PAGE_SCOPE } from "@kw/lib/pageScope";
 import { titleize } from "@kw/lib/paths";
 import { SPLIT_MAX_SIZE, SPLIT_MIN_SIZE } from "@kw/lib/splitView";
 import { useUIConfigStore } from "@kw/lib/uiConfigStore";
 import { Button } from "@kw/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@kw/components/ui/resizable";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@kw/components/ui/tooltip";
-import { KiwiEditor } from "./KiwiEditor";
+import { KiwiEditor, type SaveHandle } from "./KiwiEditor";
 import { relativeVersionDate } from "./KiwiHistory";
 import { KiwiPage } from "./KiwiPage";
 import { PageSkeleton } from "./PageSkeleton";
@@ -126,6 +126,7 @@ type Props = {
   onEditorModeChange?: (mode: EditorMode) => void;
   vimPref?: boolean;
   onVimChange?: (on: boolean) => void;
+  editorRef?: React.MutableRefObject<SaveHandle | null>;
 };
 
 /**
@@ -158,13 +159,29 @@ export function KiwiSplitPane({
   onEditorModeChange,
   vimPref,
   onVimChange,
+  editorRef: externalEditorRef,
 }: Props) {
   const editable = useUIConfigStore((s) => s.features.edit);
   const canEdit = editable && !version;
   // Keyed by path, so navigating the pane leaves the editor like the main pane does.
   const [editingPath, setEditingPath] = useState<string | null>(null);
   const editing = canEdit && editingPath === path;
-  const editorRef = useRef<{ save: () => Promise<void>; toggleMode?: () => void } | null>(null);
+  const localEditorRef = useRef<SaveHandle | null>(null);
+  const editorRef = externalEditorRef ?? localEditorRef;
+
+  useEffect(() => {
+    return () => clearPageScope(SPLIT_PAGE_SCOPE);
+  }, []);
+
+  const handleClose = () => {
+    if (editing && editorRef.current?.saveIfDirty) {
+      void editorRef.current.saveIfDirty().then((ok) => {
+        if (ok) onClose();
+      });
+      return;
+    }
+    onClose();
+  };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.defaultPrevented) return;
@@ -173,7 +190,15 @@ export function KiwiSplitPane({
         if (!editable) return;
         // A revision is read-only, but the shortcut is still this pane's, not the main one's.
         e.preventDefault();
-        if (canEdit) setEditingPath(editing ? null : path);
+        if (canEdit) {
+          if (editing && editorRef.current?.saveIfDirty) {
+            void editorRef.current.saveIfDirty().then((ok) => {
+              if (ok) setEditingPath(null);
+            });
+          } else {
+            setEditingPath(editing ? null : path);
+          }
+        }
         break;
       case "save":
         if (!editing) return;
@@ -212,7 +237,7 @@ export function KiwiSplitPane({
           )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Close split view" onClick={onClose}>
+              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Close split view" onClick={handleClose}>
                 <X className="h-3.5 w-3.5" />
               </Button>
             </TooltipTrigger>
@@ -231,12 +256,14 @@ export function KiwiSplitPane({
             path={path}
             tree={tree}
             saveRef={editorRef}
+            flushOnUnmount
             editorModePref={editorModePref}
             onEditorModeChange={onEditorModeChange}
             vimPref={vimPref}
             onVimChange={onVimChange}
             onClose={() => setEditingPath(null)}
             onNavigate={onNavigate}
+            onAutoSaved={() => onSaved?.()}
             onSaved={() => {
               setEditingPath(null);
               onSaved?.();
@@ -245,6 +272,7 @@ export function KiwiSplitPane({
         ) : (
           <KiwiPage
             path={path}
+            scope={SPLIT_PAGE_SCOPE}
             tree={tree}
             onNavigate={onNavigate}
             onEdit={canEdit ? () => setEditingPath(path) : undefined}
@@ -315,9 +343,9 @@ function VersionPage({
 
   // KiwiPage leaves page state to the host when it is handed its content.
   useLayoutEffect(() => {
-    enterPageScope(scopePane, path);
-    return () => leavePageScope(scopePane);
-  }, [path, scopePane]);
+    enterPageScope(scopePane, `${path}@${version}`, SPLIT_PAGE_SCOPE);
+    return () => leavePageScope(scopePane, SPLIT_PAGE_SCOPE);
+  }, [path, version, scopePane]);
 
   useEffect(() => {
     let cancelled = false;
@@ -336,5 +364,5 @@ function VersionPage({
 
   if (error) return <div className="p-8 text-sm text-destructive font-mono">{error}</div>;
   if (content === null) return <PageSkeleton />;
-  return <KiwiPage path={path} content={content} tree={tree} onNavigate={onNavigate} />;
+  return <KiwiPage path={path} scope={SPLIT_PAGE_SCOPE} content={content} tree={tree} onNavigate={onNavigate} />;
 }
