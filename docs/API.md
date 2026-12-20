@@ -73,6 +73,36 @@ GET    /api/kiwi/context                   → schema + playbook + index in one 
 GET    /api/kiwi/changes?since=&limit=     → git-based change feed
 ```
 
+### Write validation (422)
+
+Markdown writes are linted by default. `PUT /api/kiwi/file`, `POST /api/kiwi/bulk`,
+append and frontmatter patches first auto-format the content, then refuse it
+with `422 Unprocessable Entity` if any **error-severity** lint issue remains:
+frontmatter YAML that doesn't parse, an unclosed code fence, a malformed table,
+an invalid Mermaid or quiz block, or a widget fence that fails its schema.
+Nothing is written when this happens.
+
+```
+HTTP/1.1 422 Unprocessable Entity
+{"error":"validation failed: frontmatter-yaml-invalid (line 2): YAML parse error in frontmatter at key \"title\": yaml: found character that cannot start any token"}
+```
+
+The line is a line of the whole file. A frequent cause is an unquoted value
+that starts with a YAML indicator (`` ` ``, `*`, `@`, `[`, `{`) or contains `: `,
+so quote such values (``title: "`cmd` output"``).
+
+To see every issue before writing, send the same bytes to
+`POST /api/kiwi/lint` with `{"content":"..."}` (or `{"path":"..."}` for a file
+already on disk). Warnings never block a write.
+
+To turn the gate off, set this in `.kiwi/config.toml`:
+
+```toml
+[lint]
+reject_errors = false   # accept writes with lint errors (default: true)
+auto_format = true      # normalize markdown on write (default: true)
+```
+
 ---
 
 ## Trash

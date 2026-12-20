@@ -8,7 +8,7 @@
 
 - **General:** [What is KiwiFS?](#what-is-kiwifs) · [vs Obsidian?](#how-is-this-different-from-obsidian) · [vs Notion/Confluence?](#how-is-this-different-from-outline--notion--confluence) · [Do I need Git?](#do-i-need-to-know-git) · [Production-ready?](#is-kiwifs-production-ready)
 - **Installation:** [Requirements?](#what-are-the-system-requirements) · [How to install?](#how-do-i-install-it) · [What's in .kiwi/?](#whats-in-kiwi)
-- **Agents:** [How agents write?](#how-do-agents-write-to-kiwifs) · [What is MCP?](#what-is-mcp-and-why-does-kiwifs-support-it) · [Without a server?](#can-agents-use-kiwifs-without-a-running-server) · [With Cursor/Claude Code?](#can-i-use-kiwifs-with-cursor--claude-code--windsurf) · [Auto-configure?](#how-does-kiwifs-connect-work) · [Provenance?](#how-does-provenance-tracking-work)
+- **Agents:** [How agents write?](#how-do-agents-write-to-kiwifs) · [Write refused (422)?](#why-was-my-write-refused-with-a-422) · [What is MCP?](#what-is-mcp-and-why-does-kiwifs-support-it) · [Without a server?](#can-agents-use-kiwifs-without-a-running-server) · [With Cursor/Claude Code?](#can-i-use-kiwifs-with-cursor--claude-code--windsurf) · [Auto-configure?](#how-does-kiwifs-connect-work) · [Provenance?](#how-does-provenance-tracking-work)
 - **Search:** [Backends?](#what-search-backends-are-available) · [Offline vector?](#can-i-run-vector-search-without-an-api-key) · [Rebuild index?](#how-do-i-rebuild-the-search-index)
 - **Web UI:** [Embed in my app?](#can-i-embed-the-ui-in-my-own-app) · [Custom theme?](#can-i-customize-the-theme) · [Editor modes?](#which-editor-mode-should-i-use) · [Mobile?](#does-the-web-ui-work-on-mobile)
 - **Protocols:** [Which one?](#when-should-i-use-nfs-vs-s3-vs-webdav-vs-fuse) · [Same pipeline?](#do-all-protocols-go-through-the-same-pipeline)
@@ -104,6 +104,17 @@ Three ways, depending on what your agent has access to:
 1. **Filesystem** — if you mount KiwiFS via NFS or FUSE, the agent uses `cat`, `echo`, `grep`, `ls` directly. No SDK.
 2. **REST API** — `curl -X PUT localhost:3333/api/kiwi/file?path=page.md -d "content"`.
 3. **MCP** — `kiwifs mcp --root ~/knowledge` gives Claude, Cursor, or any MCP-compatible agent 81 structured tools (`kiwi_read`, `kiwi_write`, `kiwi_search`, `kiwi_task_create`, `kiwi_remember`, etc.).
+
+### Why was my write refused with a 422?
+
+Writes are linted by default. After auto-format, any error-severity issue
+(frontmatter YAML that doesn't parse, an unclosed fence, a malformed table, an
+invalid widget fence) refuses the write with `422`, and nothing lands on disk.
+The error names the rule and the file line, plus the frontmatter key for YAML
+errors. Usually the fix is to quote a value that starts with a backtick, `*`,
+`[` or `{`. `POST /api/kiwi/lint` shows every issue for given content, and
+`[lint] reject_errors = false` in `.kiwi/config.toml` turns the gate off. See
+[API.md](API.md#write-validation-422).
 
 ### What is MCP and why does KiwiFS support it?
 
