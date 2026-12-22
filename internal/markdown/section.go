@@ -75,7 +75,7 @@ func ExtractSectionByIndex(body []byte, index int) (*Section, error) {
 
 // SplitSections splits markdown into sections based on headings.
 // Each section spans from its heading line to just before the next heading
-// of the same or higher level (or EOF).
+// of any level (or EOF).
 func SplitSections(body []byte) []Section {
 	lines := strings.Split(string(body), "\n")
 	var sections []Section
@@ -83,51 +83,39 @@ func SplitSections(body []byte) []Section {
 	inFence := false
 	var fenceMarker string
 
+	finish := func(end int) {
+		if current == nil {
+			return
+		}
+		current.LineEnd = end - 1
+		current.Content = strings.TrimSpace(strings.Join(lines[current.LineStart+1:end], "\n"))
+		sections = append(sections, *current)
+	}
+
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if !inFence {
-			if isOpeningFence(trimmed) {
-				inFence = true
-				fenceMarker = extractFenceMarker(trimmed)
-				if current != nil {
-					current.Content += line + "\n"
-				}
-				continue
-			}
-		} else {
+		if inFence {
 			if isClosingFence(trimmed, fenceMarker) {
 				inFence = false
-				fenceMarker = ""
-			}
-			if current != nil {
-				current.Content += line + "\n"
 			}
 			continue
 		}
+		if isOpeningFence(trimmed) {
+			inFence = true
+			fenceMarker = extractFenceMarker(trimmed)
+			continue
+		}
 
-		level := headingLevel(line)
-		if level > 0 {
-			if current != nil {
-				current.LineEnd = i - 1
-				current.Content = strings.TrimSpace(current.Content)
-				sections = append(sections, *current)
-			}
-			title := strings.TrimSpace(strings.TrimLeft(line, "# "))
+		if level := headingLevel(line); level > 0 {
+			finish(i)
 			current = &Section{
-				Heading:   title,
+				Heading:   strings.TrimSpace(strings.TrimLeft(line, "# ")),
 				Level:     level,
 				LineStart: i,
 			}
-		} else if current != nil {
-			current.Content += line + "\n"
 		}
 	}
-
-	if current != nil {
-		current.LineEnd = len(lines) - 1
-		current.Content = strings.TrimSpace(current.Content)
-		sections = append(sections, *current)
-	}
+	finish(len(lines))
 
 	return sections
 }
