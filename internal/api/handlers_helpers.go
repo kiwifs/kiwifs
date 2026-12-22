@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"syscall"
 
 	"github.com/kiwifs/kiwifs/internal/config"
 	"github.com/kiwifs/kiwifs/internal/markdown"
@@ -54,7 +55,10 @@ func readFileOr404(ctx context.Context, store storage.Storage, path string) ([]b
 		if errors.Is(err, storage.ErrPathDenied) {
 			return nil, echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
-		if os.IsNotExist(err) {
+		if errors.Is(err, syscall.EISDIR) {
+			return nil, echo.NewHTTPError(http.StatusNotFound, "not a file")
+		}
+		if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 			return nil, echo.NewHTTPError(http.StatusNotFound, "file not found")
 		}
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
