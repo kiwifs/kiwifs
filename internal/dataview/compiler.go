@@ -116,6 +116,15 @@ func (c *compiler) compile() (string, []any, error) {
 	}
 }
 
+// Folder names are literal prefixes. Keep LIKE's case handling without
+// treating user-supplied underscores and percent signs as wildcards.
+var sourceEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func (c *compiler) sourcePrefix() string {
+	c.params = append(c.params, sourceEscaper.Replace(c.plan.From))
+	return c.pathColumn() + " LIKE ? || '%' ESCAPE '!'"
+}
+
 func (c *compiler) compileTask() (string, []any, error) {
 	var sb strings.Builder
 	sb.WriteString("SELECT file_meta.path, file_meta.tasks FROM file_meta")
@@ -125,8 +134,7 @@ func (c *compiler) compileTask() (string, []any, error) {
 	conditions = append(conditions, "json_array_length(file_meta.tasks) > 0")
 
 	if c.plan.From != "" {
-		conditions = append(conditions, "file_meta.path LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	for _, tf := range c.plan.FromTags {
@@ -301,8 +309,7 @@ func (c *compiler) writeWhere(sb *strings.Builder) error {
 	}
 
 	if c.plan.From != "" {
-		conditions = append(conditions, c.pathColumn()+" LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	if c.plan.Flatten != "" {
