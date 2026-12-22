@@ -446,8 +446,8 @@ LEFT JOIN file_meta fm ON fm.path = dp.path
 WHERE docs MATCH ?`
 	args := []any{q}
 	if pathPrefix != "" {
-		sqlQ += ` AND dp.path LIKE ?`
-		args = append(args, pathPrefix+"%")
+		sqlQ += ` AND dp.path LIKE ? ESCAPE '\'`
+		args = append(args, LikePrefix(pathPrefix))
 	}
 	for _, prefix := range opts.ExcludePrefixes {
 		if prefix == "" {
@@ -720,8 +720,8 @@ func (s *SQLite) PageViewTotal(ctx context.Context, pathPrefix string, since int
 	args := []any{}
 	where := []string{}
 	if pathPrefix != "" {
-		where = append(where, `path LIKE ?`)
-		args = append(args, pathPrefix+"%")
+		where = append(where, `path LIKE ? ESCAPE '\'`)
+		args = append(args, LikePrefix(pathPrefix))
 	}
 	if since > 0 {
 		where = append(where, `last_seen >= ?`)
@@ -1379,6 +1379,13 @@ func normalizeMetaPathPrefix(prefix string) string {
 		prefix += "/"
 	}
 	return prefix
+}
+
+// LikePrefix turns a path prefix into a pattern for `LIKE ? ESCAPE '\'`
+// that matches it literally: a folder named "team_a" must not match
+// "teamXa", nor "50%" match "500".
+func LikePrefix(prefix string) string {
+	return escapeLikePrefix(prefix) + "%"
 }
 
 func escapeLikePrefix(s string) string {

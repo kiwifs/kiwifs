@@ -193,8 +193,8 @@ func (h *Handlers) QueryAggregate(c echo.Context) error {
 	var args []any
 
 	if pathPrefix != "" {
-		conditions = append(conditions, "path LIKE ? || '%'")
-		args = append(args, pathPrefix)
+		conditions = append(conditions, `path LIKE ? ESCAPE '\'`)
+		args = append(args, search.LikePrefix(pathPrefix))
 	}
 	for _, w := range wheres {
 		conditions = append(conditions, w)
