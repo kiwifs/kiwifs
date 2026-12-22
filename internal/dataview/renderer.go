@@ -28,6 +28,13 @@ func Render(result *QueryResult, format string) string {
 	}
 }
 
+// Escape data only at the table boundary. Other formats use the original
+// values, and a CRLF pair represents a single line break.
+var tableEscaper = strings.NewReplacer(
+	"\r\n", "<br>", "\r", "<br>", "\n", "<br>",
+	"\\", "\\\\", "|", "\\|",
+)
+
 func renderTable(result *QueryResult) string {
 	if len(result.Groups) > 0 {
 		return renderGroupedTable(result)
@@ -49,7 +56,7 @@ func renderTable(result *QueryResult) string {
 		if i > 0 {
 			sb.WriteString(" | ")
 		}
-		sb.WriteString(formatColumnHeader(col))
+		sb.WriteString(tableEscaper.Replace(formatColumnHeader(col)))
 	}
 	sb.WriteString(" |\n")
 
@@ -67,7 +74,7 @@ func renderTable(result *QueryResult) string {
 			if i > 0 {
 				sb.WriteString(" | ")
 			}
-			sb.WriteString(formatValue(row[col]))
+			sb.WriteString(tableEscaper.Replace(formatValue(row[col])))
 		}
 		sb.WriteString(" |\n")
 	}
