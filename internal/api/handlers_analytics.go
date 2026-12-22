@@ -200,8 +200,8 @@ func BuildAnalytics(ctx context.Context, sq *search.SQLite, janitorSched *janito
 	scopeSQL := ""
 	var scopeArgs []any
 	if scope != "" {
-		scopeSQL = " WHERE path LIKE ? || '%'"
-		scopeArgs = append(scopeArgs, scope)
+		scopeSQL = ` WHERE path LIKE ? ESCAPE '\'`
+		scopeArgs = append(scopeArgs, search.LikePrefix(scope))
 	}
 
 	var totalWordsNull *float64
@@ -253,13 +253,13 @@ func BuildAnalytics(ctx context.Context, sq *search.SQLite, janitorSched *janito
 	}
 
 	// No-frontmatter count
-	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL`
+	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE (json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL)`
 	if scope != "" {
-		nfSQL += ` AND path LIKE ? || '%'`
+		nfSQL += ` AND path LIKE ? ESCAPE '\'`
 	}
 	var nfCount int
 	if scope != "" {
-		if err := db.QueryRowContext(ctx, nfSQL, scope).Scan(&nfCount); err != nil && err != sql.ErrNoRows {
+		if err := db.QueryRowContext(ctx, nfSQL, search.LikePrefix(scope)).Scan(&nfCount); err != nil && err != sql.ErrNoRows {
 			return nil, fmt.Errorf("no-frontmatter count: %w", err)
 		}
 	} else {
