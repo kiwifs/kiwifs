@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"syscall"
 
 	"github.com/kiwifs/kiwifs/internal/config"
 	"github.com/kiwifs/kiwifs/internal/markdown"
@@ -56,6 +57,9 @@ func readFileOr404(ctx context.Context, store storage.Storage, path string) ([]b
 		}
 		if os.IsNotExist(err) {
 			return nil, echo.NewHTTPError(http.StatusNotFound, "file not found")
+		}
+		if errors.Is(err, syscall.EISDIR) {
+			return nil, echo.NewHTTPError(http.StatusNotFound, "not a file")
 		}
 		return nil, echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
