@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.21.2](https://github.com/kiwifs/kiwifs/compare/v0.21.1...v0.21.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **api:** return 404 instead of 500 when reading a directory as a file ([#663](https://github.com/kiwifs/kiwifs/issues/663)) ([6ec2a13](https://github.com/kiwifs/kiwifs/commit/6ec2a139043b2c37b08bffeb56f372cedc474a31))
+* **dql:** preserve table columns across pipes and line breaks ([#671](https://github.com/kiwifs/kiwifs/issues/671)) ([e67e9c2](https://github.com/kiwifs/kiwifs/commit/e67e9c2e25c871d44ac4d474e607cc2aa886639f))
+* **dql:** treat folder prefixes as literal paths ([#667](https://github.com/kiwifs/kiwifs/issues/667)) ([da1f76f](https://github.com/kiwifs/kiwifs/commit/da1f76fe81dc426d885e6fdc1d8d1a5f5bc7e280))
+* **embed:** split large documents into provider-sized embedding requests ([#658](https://github.com/kiwifs/kiwifs/issues/658)) ([e6bc01e](https://github.com/kiwifs/kiwifs/commit/e6bc01ec23fc6809a8189f1ec82273a463750033))
+* **exporter:** preserve nested YAML fields in CSV exports ([#665](https://github.com/kiwifs/kiwifs/issues/665)) ([dfa99c2](https://github.com/kiwifs/kiwifs/commit/dfa99c26cca90fbfe6fb60da740ed36a1b0b01fd))
+* **lint:** name the frontmatter key in YAML errors and document the write lint gate ([#661](https://github.com/kiwifs/kiwifs/issues/661)) ([fdf8949](https://github.com/kiwifs/kiwifs/commit/fdf89494a9875284a0dadef9f11b27c67cb76633))
+* **lint:** report the real file line for frontmatter YAML errors ([#659](https://github.com/kiwifs/kiwifs/issues/659)) ([7bba55f](https://github.com/kiwifs/kiwifs/commit/7bba55f20452547ece93bd6c06f7e956f614f375))
+* **markdown:** prefer exact headings in hierarchical lookups ([#669](https://github.com/kiwifs/kiwifs/issues/669)) ([0205513](https://github.com/kiwifs/kiwifs/commit/0205513184678be892f6133bbc8e39f85908ef93))
+* **search:** match path prefixes literally in scoped queries ([#672](https://github.com/kiwifs/kiwifs/issues/672)) ([e1dd4b4](https://github.com/kiwifs/kiwifs/commit/e1dd4b491af1a71d79aa5b7eec372be92305762b))
+* **ui:** preserve the active space in Markdown link URLs ([#666](https://github.com/kiwifs/kiwifs/issues/666)) ([013b924](https://github.com/kiwifs/kiwifs/commit/013b924e2acacd38d51f082a6842b6813add301a))
+
+
+### Performance Improvements
+
+* **markdown:** assemble section content once per heading ([#670](https://github.com/kiwifs/kiwifs/issues/670)) ([ab0bdde](https://github.com/kiwifs/kiwifs/commit/ab0bdde3f15116305610988bd9291a9be2590993))
+
 ## [0.21.1](https://github.com/kiwifs/kiwifs/compare/v0.21.0...v0.21.1) (2026-12-18)
 
 
