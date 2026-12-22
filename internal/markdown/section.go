@@ -2,6 +2,7 @@ package markdown
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -25,23 +26,36 @@ func ExtractSection(body []byte, heading string) (*Section, error) {
 	if parts := strings.SplitN(heading, ">", 2); len(parts) == 2 {
 		parent := strings.ToLower(strings.TrimSpace(parts[0]))
 		child := strings.ToLower(strings.TrimSpace(parts[1]))
-		inParent := false
+		if parent == "" || child == "" {
+			return nil, fmt.Errorf("section %q requires both a parent and a child", heading)
+		}
+		// A partial parent must never steal a lookup from an exact one,
+		// even if the requested child is missing from that exact scope.
+		exactParent := slices.ContainsFunc(sections, func(s Section) bool {
+			return strings.EqualFold(s.Heading, parent)
+		})
+		var partial *Section
 		parentLevel := 0
 		for i := range sections {
-			hLower := strings.ToLower(sections[i].Heading)
-			if !inParent {
-				if strings.EqualFold(hLower, parent) || strings.Contains(hLower, parent) {
-					inParent = true
-					parentLevel = sections[i].Level
+			s := &sections[i]
+			if s.Level <= parentLevel {
+				parentLevel = 0
+			}
+			if parentLevel == 0 {
+				if strings.EqualFold(s.Heading, parent) || (!exactParent && strings.Contains(strings.ToLower(s.Heading), parent)) {
+					parentLevel = s.Level
 				}
 				continue
 			}
-			if sections[i].Level <= parentLevel {
-				break // left the parent scope
+			if strings.EqualFold(s.Heading, child) {
+				return s, nil
 			}
-			if strings.EqualFold(hLower, child) || strings.Contains(hLower, child) {
-				return &sections[i], nil
+			if partial == nil && strings.Contains(strings.ToLower(s.Heading), child) {
+				partial = s
 			}
+		}
+		if partial != nil {
+			return partial, nil
 		}
 		return nil, fmt.Errorf("section %q > %q not found", parts[0], parts[1])
 	}

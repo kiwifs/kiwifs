@@ -141,3 +141,46 @@ func TestExtractSectionAndByIndex(t *testing.T) {
 		t.Fatal("expected error for out-of-range index")
 	}
 }
+
+func TestHierarchicalSectionSearch(t *testing.T) {
+	body := []byte("# Old API\n## Read\nold\n# API\n## Read more\npartial\n## Read\nfirst\n# API\n## Read\nsecond\n## Write\n### Retry\ndeep\n# Other\n## Delete\noutside")
+	for _, tc := range []struct{ query, want string }{
+		{"api > READ", "first"},
+		{"API > write", ""},
+		{" API > retry ", "deep"},
+		{"Old > read", "old"},
+		{"API > more", "partial"},
+		{"API > Delete", "<missing>"},
+		{" > Read", "<missing>"},
+		{"API > ", "<missing>"},
+		{" > ", "<missing>"},
+	} {
+		t.Run(tc.query, func(t *testing.T) {
+			got, err := ExtractSection(body, tc.query)
+			if tc.want == "<missing>" {
+				if err == nil || got != nil {
+					t.Fatalf("unexpected match %+v", got)
+				}
+				return
+			}
+			if err != nil || got.Content != tc.want {
+				t.Fatalf("section = %+v, error = %v, want content %q", got, err, tc.want)
+			}
+		})
+	}
+}
+
+func TestHierarchicalSectionPrefersExactChildAcrossMatchingParents(t *testing.T) {
+	body := []byte("# Plan\n## Targets for next year\nlater\n# Plan\n## Targets\nnow")
+	got, err := ExtractSection(body, "Plan > Targets")
+	if err != nil || got.Content != "now" {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+}
+
+func TestExactParentLimitsPartialFallback(t *testing.T) {
+	body := []byte("# API v1\n## Deprecated\nold\n# API\n## Current\nnew")
+	if got, err := ExtractSection(body, "API > Deprecated"); err == nil {
+		t.Fatalf("unexpected match: %+v", got)
+	}
+}
