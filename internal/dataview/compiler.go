@@ -22,6 +22,19 @@ func CompileSQLWithIndexer(plan *QueryPlan, indexer *AutoIndexer) (string, []any
 	return c.compile()
 }
 
+// CompileWhere compiles a standalone DQL WHERE expression over file_meta at
+// page grain into SQL with bound parameters. Callers must use the returned
+// SQL rather than the input text: only the compiled form is safe to splice
+// into a query.
+func CompileWhere(input string) (string, []any, error) {
+	expr, err := ParseExpr(input)
+	if err != nil {
+		return "", nil, err
+	}
+	c := &compiler{plan: &QueryPlan{}}
+	return c.compileExpr(expr)
+}
+
 type compiler struct {
 	plan    *QueryPlan
 	params  []any

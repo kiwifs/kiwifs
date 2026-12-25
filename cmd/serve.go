@@ -120,10 +120,7 @@ func runServe(cmd *cobra.Command, args []string) error {
 	})
 	applyFlag("batch-window", func() { cfg.Versioning.BatchWindowMs, _ = cmd.Flags().GetInt("batch-window") })
 	applyFlag("batch-max-size", func() { cfg.Versioning.BatchMaxSize, _ = cmd.Flags().GetInt("batch-max-size") })
-	applyFlag("auth", func() { cfg.Auth.Type, _ = cmd.Flags().GetString("auth") })
-	applyFlag("api-key", func() { cfg.Auth.APIKey, _ = cmd.Flags().GetString("api-key") })
-	applyFlag("oidc-issuer", func() { cfg.Auth.OIDC.Issuer, _ = cmd.Flags().GetString("oidc-issuer") })
-	applyFlag("oidc-client-id", func() { cfg.Auth.OIDC.ClientID, _ = cmd.Flags().GetString("oidc-client-id") })
+	applyAuthFlags(cmd, cfg)
 
 	// Apply flag defaults for fields still unset after TOML load.
 	if cfg.Server.Port == 0 {
@@ -137,9 +134,6 @@ func runServe(cmd *cobra.Command, args []string) error {
 	}
 	if cfg.Versioning.Strategy == "" {
 		cfg.Versioning.Strategy, _ = cmd.Flags().GetString("versioning")
-	}
-	if cfg.Auth.Type == "" {
-		cfg.Auth.Type, _ = cmd.Flags().GetString("auth")
 	}
 	cfg.Storage.Root = root
 
@@ -450,16 +444,19 @@ func runServe(cmd *cobra.Command, args []string) error {
 					log.Printf("sighup: config reload failed (%v) — keeping old keys", err)
 					continue
 				}
+				applyAuthFlags(cmd, newCfg)
 				for _, name := range spaceMgr.ListSpaces() {
 					sp, ok := spaceMgr.GetSpace(name)
 					if !ok || sp == nil || sp.Server == nil {
 						continue
 					}
-					// Each space sees a filtered subset of the global key
-					// list (per-space keys only apply to their own root),
-					// so use the same filter path as AddSpace.
-					filtered := spaces.FilterKeysForSpace(newCfg, name)
-					sp.Server.ReloadAuth(&filtered.Auth)
+					// Same rule as startup: the primary space follows
+					// primaryAuth, every other space the AddSpace filter.
+					auth := spaces.FilterKeysForSpace(newCfg, name).Auth
+					if name == primaryName {
+						auth = primaryAuth(newCfg)
+					}
+					sp.Server.ReloadAuth(&auth)
 				}
 				for _, p := range protoAuths {
 					if err := p.checker.Reload(p.authFor(newCfg)); err != nil {
@@ -498,6 +495,28 @@ func wireMCPHTTP(stack *bootstrap.Stack) error {
 
 // protoAuthBinding ties a protocol server's credential checker to the
 // slice of [auth] it enforces, so SIGHUP reloads rotate its keys too.
+// applyAuthFlags layers the auth command-line flags over a loaded config.
+// SIGHUP reloads go through it too; a reload that dropped --auth would come
+// back with no auth type, which serves every request without a login.
+func applyAuthFlags(cmd *cobra.Command, cfg *config.Config) {
+	flags := cmd.Flags()
+	if flags.Changed("auth") {
+		cfg.Auth.Type, _ = flags.GetString("auth")
+	}
+	if flags.Changed("api-key") {
+		cfg.Auth.APIKey, _ = flags.GetString("api-key")
+	}
+	if flags.Changed("oidc-issuer") {
+		cfg.Auth.OIDC.Issuer, _ = flags.GetString("oidc-issuer")
+	}
+	if flags.Changed("oidc-client-id") {
+		cfg.Auth.OIDC.ClientID, _ = flags.GetString("oidc-client-id")
+	}
+	if cfg.Auth.Type == "" {
+		cfg.Auth.Type, _ = flags.GetString("auth")
+	}
+}
+
 type protoAuthBinding struct {
 	label   string
 	authFor func(*config.Config) config.AuthConfig
