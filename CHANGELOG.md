@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.21.3](https://github.com/kiwifs/kiwifs/compare/v0.21.2...v0.21.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **auth:** lock perspace spaces that have no applicable keys and keep auth flags across SIGHUP reloads ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **docexport:** never load a Marp config file from the knowledge base ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **importer:** stop MySQL import from honouring allowAllFiles in caller DSNs ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **mcp:** confine import paths to the root when serving MCP over HTTP ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **query:** compile aggregate where filters instead of splicing raw SQL ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **s3:** authorize the X-Amz-Copy-Source bucket, not just the destination ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+
 ## [0.21.2](https://github.com/kiwifs/kiwifs/compare/v0.21.1...v0.21.2) (2026-12-22)
 
 
