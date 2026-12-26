@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.4](https://github.com/kiwifs/kiwifs/compare/v0.21.3...v0.21.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **workspace:** use slash paths for embedded template discovery on Windows ([#673](https://github.com/kiwifs/kiwifs/issues/673)) ([3cc3d07](https://github.com/kiwifs/kiwifs/commit/3cc3d0715d5e3e43e439de62fa98c8c94b36c9dc))
+
 ## [0.21.3](https://github.com/kiwifs/kiwifs/compare/v0.21.2...v0.21.3) (2026-12-25)
 
 
