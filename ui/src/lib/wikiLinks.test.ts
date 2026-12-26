@@ -153,6 +153,19 @@ describe("space-qualified wiki links", () => {
     expect(tree.children[2]).toMatchObject({ type: "link", url: "#kiwi-missing:New page" });
   });
 
+  it.each(["space:Home/photo.png", "space:Home/../photo.png"])(
+    "does not fetch an unresolved embed from the local space for %s",
+    (target) => {
+      const tree: Root = {
+        type: "root",
+        children: [{ type: "text", value: `![[${target}|Remote]] ![[local.png]]` }],
+      };
+      remarkWikiLinks({ resolver: buildResolver(null) })(tree);
+      expect(tree.children[0]).toEqual({ type: "text", value: "Remote" });
+      expect(tree.children[2]).toMatchObject({ type: "image", url: "/raw/local.png" });
+    },
+  );
+
   it("keeps a literal space: directory reachable from the root", () => {
     const resolve = buildResolver(treeFromPaths(["space:Home/Specs.md"]));
     expect(resolve("/space:Home/Specs#Disk")).toBe("space:Home/Specs.md#disk");

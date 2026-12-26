@@ -48,18 +48,22 @@ import { parseEmbedLabel } from "./figureLayout";
  */
 export type LinkResolver = (target: string, fromPath?: string) => string | null;
 
-// Match internal/links.ParseWikiTarget. Only the explicit space:name/path
-// form is qualified. /space:name/path remains a literal path in this space.
+// Match internal/links.ParseWikiTarget. The slash reserves this syntax even
+// if the name or path is invalid. A page named space:notes stays local.
+function spaceSeparator(target: string): number {
+  return target.startsWith("space:") ? target.indexOf("/") : -1;
+}
+
 export function parseWikiTarget(raw: string) {
   let target = raw.trim();
   let space = "";
-  if (target.startsWith("space:")) {
-    const slash = target.indexOf("/");
-    if (slash >= 0) {
-      space = target.slice("space:".length, slash);
-      if (!space || space === "." || space === ".." || space !== space.trim() || /[#\\]/.test(space)) return null;
-      target = target.slice(slash + 1);
+  const slash = spaceSeparator(target);
+  if (slash >= 0) {
+    space = target.slice("space:".length, slash);
+    if (!space || space === "." || space === ".." || space !== space.trim() || /[#\\]/.test(space)) {
+      return null;
     }
+    target = target.slice(slash + 1);
   }
 
   const hash = target.indexOf("#");
@@ -229,7 +233,7 @@ export function remarkWikiLinks(opts: { resolver: LinkResolver; fromPath?: strin
         const resolved = opts.resolver(target, opts.fromPath);
 
         // Only a local miss can offer to create a page or load a raw file.
-        if (!resolved && parseWikiTarget(target)?.space !== "") {
+        if (!resolved && spaceSeparator(target) >= 0) {
           parts.push({ type: "text", value: label });
         } else if (isEmbed) {
           const src = resolved ? `/raw/${resolved}` : `/raw/${target}`;

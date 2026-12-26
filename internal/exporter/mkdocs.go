@@ -274,6 +274,7 @@ func replaceSingleLineWikiLinks(s, sourcePath string, wikiIdx map[string]string)
 			label = strings.TrimSpace(sub[2])
 		}
 
+		target = links.LocalWikiTarget(target)
 		anchor := ""
 		if hashIdx := strings.Index(target, "#"); hashIdx >= 0 {
 			anchor = target[hashIdx:]

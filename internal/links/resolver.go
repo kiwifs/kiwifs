@@ -63,12 +63,9 @@ func (r *Resolver) Resolve(ctx context.Context, content, publicURL string) strin
 	r.mu.RUnlock()
 
 	resolver := func(target string) string {
-		parsed, ok := ParseWikiTarget(target)
-		if !ok || parsed.Space != "" {
+		target = LocalWikiTarget(target)
+		if target == "" {
 			return ""
-		}
-		if strings.HasPrefix(target, "/space:") {
-			target = target[1:]
 		}
 		return idx[strings.ToLower(target)]
 	}
