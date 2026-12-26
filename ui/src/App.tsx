@@ -24,7 +24,7 @@ import type { TreeSortMode } from "./lib/treeTransform";
 import { shouldRefreshTreeImmediately } from "./lib/treeRefresh";
 import { usePublishedPagesStore } from "./stores/publishedPagesStore";
 import { KiwiPage } from "./components/KiwiPage";
-import { KiwiEditor } from "./components/KiwiEditor";
+import { KiwiEditor, type SaveHandle } from "./components/KiwiEditor";
 import { KiwiSearch } from "./components/KiwiSearch";
 import { KiwiGraph } from "./components/KiwiGraph";
 import { KiwiHistory } from "./components/KiwiHistory";
@@ -242,7 +242,8 @@ export default function App() {
   const split = useSplitView(getCurrentSpace());
   const { config: uiConfig, loaded: uiConfigLoaded } = useUIConfig();
   const resolvedStartPage = resolveStartPage(uiConfig.startPage);
-  const editorRef = useRef<{ save: () => Promise<void>; toggleMode?: () => void } | null>(null);
+  const editorRef = useRef<SaveHandle | null>(null);
+  const splitEditorRef = useRef<SaveHandle | null>(null);
   const [spaceKey, setSpaceKey] = useState(0);
   const [spaceReady, setSpaceReady] = useState(false);
   const refreshPublishedPages = usePublishedPagesStore((state) => state.refresh);
@@ -295,6 +296,17 @@ export default function App() {
     pageViewHidden,
   };
 
+  const closeSplit = useCallback(() => {
+    const saveIfDirty = splitEditorRef.current?.saveIfDirty;
+    if (saveIfDirty) {
+      void saveIfDirty().then((ok) => {
+        if (ok) split.close();
+      });
+      return;
+    }
+    split.close();
+  }, [split.close]);
+
   // Stable, so tree rows and wiki links that offer "Open in split view" do
   // not re-render with every change to the app's state.
   const openInSplitRef = useRef<(path: string) => void>(() => {});
@@ -304,9 +316,19 @@ export default function App() {
       navigate(path);
       return;
     }
-    closeAllViews();
-    split.open(path);
-    recordVisit(path);
+    const openNow = () => {
+      closeAllViews();
+      split.open(path);
+      recordVisit(path);
+    };
+    const saveIfDirty = splitEditorRef.current?.saveIfDirty;
+    if (saveIfDirty && split.pane && split.pane.path !== path) {
+      void saveIfDirty().then((ok) => {
+        if (ok) openNow();
+      });
+      return;
+    }
+    openNow();
   };
   const openInSplit = useCallback((path: string) => openInSplitRef.current(path), []);
 
@@ -490,7 +512,7 @@ export default function App() {
           break;
         }
         case "toggle_split_view":
-          if (state.splitOpen && !state.pageViewHidden) split.close();
+          if (state.splitOpen && !state.pageViewHidden) closeSplit();
           else if (state.splitOpen) closeAllViews();
           else if (canOpenInSplit(state.activePath)) openInSplit(state.activePath);
           else return;
@@ -568,7 +590,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [bindings, closeAllViews, features, openInSplit, sidebarOpen, split.close, toggleSidebar]);
+  }, [bindings, closeAllViews, closeSplit, features, openInSplit, sidebarOpen, toggleSidebar]);
 
 const handleSpaceSwitch = useCallback(() => {
     setActivePath(null);
@@ -824,7 +846,7 @@ const handleSpaceSwitch = useCallback(() => {
   function navigateSplit(path: string) {
     // The pane has no start page of its own; going home from it closes it.
     if (!path) {
-      split.close();
+      closeSplit();
       return;
     }
     const target = isMarkdown(path) ? path : folderPage(tree, path);
@@ -833,8 +855,18 @@ const handleSpaceSwitch = useCallback(() => {
       navigate(target);
       return;
     }
-    split.navigate(target);
-    recordVisit(target);
+    const go = () => {
+      split.navigate(target);
+      recordVisit(target);
+    };
+    const saveIfDirty = splitEditorRef.current?.saveIfDirty;
+    if (saveIfDirty && split.pane && split.pane.path !== target) {
+      void saveIfDirty().then((ok) => {
+        if (ok) go();
+      });
+      return;
+    }
+    go();
   }
 
   useEffect(() => {
@@ -849,10 +881,12 @@ const handleSpaceSwitch = useCallback(() => {
       tree={tree}
       refreshKey={refreshKey}
       bindings={bindings}
+      editorRef={splitEditorRef}
       onNavigate={navigateSplit}
       onClose={split.close}
       onSaved={() => setRefreshKey((k) => k + 1)}
       onDeleted={() => {
+        if (activePath === pane.path) setActivePath(null);
         split.close();
         setRefreshKey((k) => k + 1);
       }}
@@ -861,6 +895,7 @@ const handleSpaceSwitch = useCallback(() => {
         navigateSplit(p);
       }}
       onMoved={(p) => {
+        if (activePath === pane.path) navigate(p);
         setRefreshKey((k) => k + 1);
         navigateSplit(p);
       }}
@@ -1151,7 +1186,7 @@ const handleSpaceSwitch = useCallback(() => {
                 onResize={split.resize}
                 secondary={splitPane}
                 unavailable={split.pane !== null && isMobile}
-                onCloseSplit={split.close}
+                onCloseSplit={closeSplit}
               >
                 {editing && activePath ? (
                   <KiwiEditor
@@ -1184,6 +1219,10 @@ const handleSpaceSwitch = useCallback(() => {
                     onTogglePin={() => togglePin(activePath)}
                     isPinned={isPinned(activePath)}
                     onDeleted={() => {
+                      if (split.pane?.path === activePath) {
+                        splitEditorRef.current?.discard?.();
+                        split.close();
+                      }
                       setActivePath(null);
                       setRefreshKey((k) => k + 1);
                     }}
@@ -1192,6 +1231,11 @@ const handleSpaceSwitch = useCallback(() => {
                       navigate(p);
                     }}
                     onMoved={(p) => {
+                      if (split.pane?.path === activePath) {
+                        splitEditorRef.current?.discard?.();
+                        if (canOpenInSplit(p)) split.navigate(p);
+                        else split.close();
+                      }
                       setRefreshKey((k) => k + 1);
                       navigate(p);
                     }}
