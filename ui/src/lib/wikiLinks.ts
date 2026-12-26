@@ -48,6 +48,33 @@ import { parseEmbedLabel } from "./figureLayout";
  */
 export type LinkResolver = (target: string, fromPath?: string) => string | null;
 
+// Match internal/links.ParseWikiTarget. The slash reserves this syntax even
+// if the name or path is invalid. A page named space:notes stays local.
+function spaceSeparator(target: string): number {
+  return target.startsWith("space:") ? target.indexOf("/") : -1;
+}
+
+export function parseWikiTarget(raw: string) {
+  let target = raw.trim();
+  let space = "";
+  const slash = spaceSeparator(target);
+  if (slash >= 0) {
+    space = target.slice("space:".length, slash);
+    if (!space || space === "." || space === ".." || space !== space.trim() || /[#\\]/.test(space)) {
+      return null;
+    }
+    target = target.slice(slash + 1);
+  }
+
+  const hash = target.indexOf("#");
+  const page = (hash < 0 ? target : target.slice(0, hash)).trim();
+  const heading = hash < 0 ? "" : target.slice(hash + 1);
+  if (space && (page.includes("\\") || page.split("/").some((s) => !s || s === "." || s === ".."))) {
+    return null;
+  }
+  return { space, page, heading };
+}
+
 function flatten(tree: TreeEntry): string[] {
   const out: string[] = [];
   const walk = (n: TreeEntry) => {
@@ -151,12 +178,9 @@ export function buildResolver(tree: TreeEntry | null): LinkResolver {
 
   return (target, fromPath) => {
     if (!target) return null;
-    const t = target.trim();
-
-    // Split off heading anchor: [[page#heading]] → page + heading
-    const hashIdx = t.indexOf("#");
-    const pagePart = hashIdx >= 0 ? t.slice(0, hashIdx) : t;
-    const headingPart = hashIdx >= 0 ? t.slice(hashIdx + 1) : "";
+    const parsed = parseWikiTarget(target);
+    if (!parsed || parsed.space) return null;
+    const { page: pagePart, heading: headingPart } = parsed;
 
     // Same-page heading link: [[#heading]]
     if (!pagePart && headingPart) {
@@ -208,7 +232,10 @@ export function remarkWikiLinks(opts: { resolver: LinkResolver; fromPath?: strin
         const label = (m[3] || target).trim();
         const resolved = opts.resolver(target, opts.fromPath);
 
-        if (isEmbed) {
+        // Only a local miss can offer to create a page or load a raw file.
+        if (!resolved && spaceSeparator(target) >= 0) {
+          parts.push({ type: "text", value: label });
+        } else if (isEmbed) {
           const src = resolved ? `/raw/${resolved}` : `/raw/${target}`;
           const sizeMatch = label !== target ? label.match(/^(\d+)(?:x(\d+))?$/) : null;
           const width = sizeMatch ? sizeMatch[1] : undefined;

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { buildResolver } from "./wikiLinks";
+import targets from "../test/fixtures/wikiTargets.json";
+import { buildResolver, extractWikiTargets, parseWikiTarget, remarkWikiLinks } from "./wikiLinks";
+import type { Root } from "mdast";
 import type { TreeEntry } from "@kw/lib/api";
 
 // Build a flat tree (single root dir + file leaves) from a list of paths.
@@ -124,5 +126,48 @@ describe("buildResolver — directory-aware wiki-link resolution", () => {
 
   it("handles same-page heading links", () => {
     expect(resolve("#Complexity", from)).toBe("#complexity");
+  });
+});
+
+describe("space-qualified wiki links", () => {
+  it.each(targets)("parses $link", ({ link, want }) => {
+    const extracted = extractWikiTargets(link);
+    expect(extracted).toHaveLength(1);
+    expect(parseWikiTarget(extracted[0])).toEqual(want);
+  });
+
+  it("never falls back to a local path, suffix or basename", () => {
+    for (const path of ["space:Home/Specs.md", "Archive/space:Home/Specs.md", "Other/space:Home/Specs.md", "Specs.md"]) {
+      const resolve = buildResolver(treeFromPaths([path]));
+      expect(resolve("space:Home/Specs#Disk", "Archive/Index.md")).toBeNull();
+    }
+  });
+
+  it("does not offer to create a page in the wrong space", () => {
+    const tree: Root = {
+      type: "root",
+      children: [{ type: "text", value: "[[space:Home/Specs|Hardware]] [[New page]]" }],
+    };
+    remarkWikiLinks({ resolver: buildResolver(null) })(tree);
+    expect(tree.children[0]).toEqual({ type: "text", value: "Hardware" });
+    expect(tree.children[2]).toMatchObject({ type: "link", url: "#kiwi-missing:New page" });
+  });
+
+  it.each(["space:Home/photo.png", "space:Home/../photo.png"])(
+    "does not fetch an unresolved embed from the local space for %s",
+    (target) => {
+      const tree: Root = {
+        type: "root",
+        children: [{ type: "text", value: `![[${target}|Remote]] ![[local.png]]` }],
+      };
+      remarkWikiLinks({ resolver: buildResolver(null) })(tree);
+      expect(tree.children[0]).toEqual({ type: "text", value: "Remote" });
+      expect(tree.children[2]).toMatchObject({ type: "image", url: "/raw/local.png" });
+    },
+  );
+
+  it("keeps a literal space: directory reachable from the root", () => {
+    const resolve = buildResolver(treeFromPaths(["space:Home/Specs.md"]));
+    expect(resolve("/space:Home/Specs#Disk")).toBe("space:Home/Specs.md#disk");
   });
 });

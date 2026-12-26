@@ -63,6 +63,10 @@ func (r *Resolver) Resolve(ctx context.Context, content, publicURL string) strin
 	r.mu.RUnlock()
 
 	resolver := func(target string) string {
+		target = LocalWikiTarget(target)
+		if target == "" {
+			return ""
+		}
 		return idx[strings.ToLower(target)]
 	}
 	return ResolveWikiLinksToMarkdown(content, publicURL, resolver)
