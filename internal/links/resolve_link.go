@@ -188,19 +188,11 @@ func (idx *PathIndex) ResolveLink(target, fromPath string) string {
 // other tie-break is a guess that breaks when another folder gains a file
 // with the same name.
 func (idx *PathIndex) ResolveLinkFirm(target, fromPath string) (string, bool) {
-	page := strings.TrimSpace(target)
-	if page == "" {
+	parsed, ok := ParseWikiTarget(target)
+	if !ok || parsed.Space != "" || parsed.Page == "" {
 		return "", false
 	}
-	// A #heading anchor does not affect which file the link points to.
-	if i := strings.IndexByte(page, '#'); i >= 0 {
-		page = page[:i]
-	}
-	page = strings.TrimSpace(page)
-	if page == "" {
-		return "", false
-	}
-
+	page := parsed.Page
 	fromDir := linkDir(fromPath)
 	firm := func(p string) (string, bool) { return p, p != "" }
 
