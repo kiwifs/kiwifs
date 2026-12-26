@@ -173,15 +173,16 @@ export function KiwiSplitPane({
     return () => clearPageScope(SPLIT_PAGE_SCOPE);
   }, []);
 
-  const handleClose = () => {
+  const afterSave = (done: () => void) => {
     if (editing && editorRef.current?.saveIfDirty) {
       void editorRef.current.saveIfDirty().then((ok) => {
-        if (ok) onClose();
+        if (ok) done();
       });
       return;
     }
-    onClose();
+    done();
   };
+  const closeEditor = () => afterSave(() => setEditingPath(null));
 
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (e.defaultPrevented) return;
@@ -191,13 +192,8 @@ export function KiwiSplitPane({
         // A revision is read-only, but the shortcut is still this pane's, not the main one's.
         e.preventDefault();
         if (canEdit) {
-          if (editing && editorRef.current?.saveIfDirty) {
-            void editorRef.current.saveIfDirty().then((ok) => {
-              if (ok) setEditingPath(null);
-            });
-          } else {
-            setEditingPath(editing ? null : path);
-          }
+          if (editing) closeEditor();
+          else setEditingPath(path);
         }
         break;
       case "save":
@@ -237,7 +233,7 @@ export function KiwiSplitPane({
           )}
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Close split view" onClick={handleClose}>
+              <Button variant="ghost" size="icon" className="h-7 w-7" aria-label="Close split view" onClick={() => afterSave(onClose)}>
                 <X className="h-3.5 w-3.5" />
               </Button>
             </TooltipTrigger>
@@ -261,7 +257,7 @@ export function KiwiSplitPane({
             onEditorModeChange={onEditorModeChange}
             vimPref={vimPref}
             onVimChange={onVimChange}
-            onClose={() => setEditingPath(null)}
+            onClose={closeEditor}
             onNavigate={onNavigate}
             onAutoSaved={() => onSaved?.()}
             onSaved={() => {

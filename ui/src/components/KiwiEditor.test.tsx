@@ -678,7 +678,8 @@ describe("changes made outside the editor", () => {
 
   it("saveIfDirty writes once and avoids a duplicate write on subsequent unmount", async () => {
     localStorage.setItem("kiwifs-editor-mode", "source");
-    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true });
+    const onAutoSaved = vi.fn();
+    await mount("Initial\n", "side.md", '"v1"', undefined, { flushOnUnmount: true, onAutoSaved });
     await input("Markdown source editor", "Saved first\n");
 
     let ok = false;
@@ -689,9 +690,201 @@ describe("changes made outside the editor", () => {
     expect(harness.writeFile).toHaveBeenCalledTimes(1);
     expect(harness.writeFile).toHaveBeenCalledWith("side.md", "Saved first\n", '"v1"');
 
+    await act(async () => { await saveRef.current!.saveIfDirty!(); });
     await unmount();
     await act(async () => { await Promise.resolve(); });
     expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onAutoSaved).toHaveBeenCalledExactlyOnceWith("side.md");
+  });
+
+  it("refreshes once when two close attempts join a pending autosave", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const onAutoSaved = vi.fn();
+    const pending = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(pending.promise);
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "Mine");
+    await advance();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      const first = saveRef.current!.saveIfDirty!();
+      const second = saveRef.current!.saveIfDirty!();
+      expect(onAutoSaved).not.toHaveBeenCalled();
+      pending.resolve({ etag: "v1" });
+      expect(await Promise.all([first, second])).toEqual([true, true]);
+    });
+
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onAutoSaved).toHaveBeenCalledExactlyOnceWith("side.md");
+  });
+
+  it("keeps the split open when a newer edit conflicts during close", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const first = deferred<{ etag: string }>();
+    harness.writeFile
+      .mockReturnValueOnce(first.promise)
+      .mockRejectedValueOnce(Object.assign(new Error("409 Conflict"), { status: 409 }));
+    const onAutoSaved = vi.fn();
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    harness.readFile.mockResolvedValueOnce({ content: "Theirs", etag: '"theirs"' });
+    await input("Markdown source editor", "First");
+    let closing!: Promise<boolean>;
+    await act(async () => { closing = saveRef.current!.saveIfDirty!(); });
+    await input("Markdown source editor", "Second");
+
+    await act(async () => {
+      first.resolve({ etag: "v1" });
+      expect(await closing).toBe(false);
+    });
+
+    expect(harness.writeFile).toHaveBeenLastCalledWith("side.md", "Second", '"v1"');
+    expect(banner()!.textContent).toContain("before your edits were saved");
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("saves newer Excalidraw edits before allowing the split to close", async () => {
+    harness.isExcalidraw = true;
+    const first = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(first.promise);
+    const onAutoSaved = vi.fn();
+    await mount("Initial", "sketch.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await act(async () => { harness.excalidrawOnChange!("First"); });
+    let closing!: Promise<boolean>;
+    await act(async () => { closing = saveRef.current!.saveIfDirty!(); });
+    await act(async () => { harness.excalidrawOnChange!("Second"); });
+
+    await act(async () => {
+      first.resolve({ etag: "v1" });
+      expect(await closing).toBe(true);
+    });
+
+    expect(harness.writeFile).toHaveBeenLastCalledWith("sketch.md", "Second", '"v1"');
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(onAutoSaved).toHaveBeenCalledExactlyOnceWith("sketch.md");
+  });
+
+  it("does not recreate a deleted page when Save & Close has another edit to save", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const first = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(first.promise);
+    await mount("Initial", "side.md", '"initial"', undefined, { flushOnUnmount: true });
+    await input("Markdown source editor", "First");
+    await click("Save and close editor");
+    await input("Markdown source editor", "Second");
+    await fileEvent({ op: "delete", path: "side.md" });
+    await act(async () => { first.resolve({ etag: "first" }); });
+    await act(async () => { await saveRef.current!.save(); });
+    await advance();
+
+    expect(harness.writeFile).toHaveBeenCalledExactlyOnceWith("side.md", "First", '"initial"');
+    expect(onSaved).not.toHaveBeenCalled();
+    expect(banner()!.textContent).toContain("deleted");
+    expect(sourceBox().value).toBe("Second");
+    await click("Keep mine");
+    await act(async () => { await saveRef.current!.save(); });
+    expect(harness.writeFile).toHaveBeenLastCalledWith("side.md", "Second", undefined);
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith("side.md");
+  });
+
+  it("lets a split editor discard edits after a conflict reveals the page was deleted", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    await mount("Initial", "side.md", '"initial"', undefined, { flushOnUnmount: true });
+    await input("Markdown source editor", "Mine");
+    harness.writeFile.mockRejectedValueOnce(Object.assign(new Error("Conflict"), { status: 409 }));
+    harness.readFile.mockRejectedValueOnce(Object.assign(new Error("Not Found"), { status: 404 }));
+    await advance();
+
+    expect(await saveRef.current!.saveIfDirty!()).toBe(false);
+    await click("Discard edits");
+    expect(await saveRef.current!.saveIfDirty!()).toBe(true);
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onSaved).not.toHaveBeenCalled();
+  });
+
+  it("does not clear a newer split deletion when an earlier file read returns", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    await mount("Initial", "side.md", '"initial"', undefined, { flushOnUnmount: true });
+    const response = deferred<{ content: string; etag: string }>();
+    harness.readFile.mockReturnValueOnce(response.promise);
+    let pending!: Promise<void> | void;
+    await act(async () => {
+      pending = harness.fileEvent!({ op: "write", path: "side.md", etag: "prior" });
+    });
+    await fileEvent({ op: "delete", path: "side.md" });
+    await act(async () => {
+      response.resolve({ content: "Older", etag: '"prior"' });
+      await pending;
+    });
+
+    expect(banner()?.textContent).toContain("deleted");
+    expect(sourceBox().value).toBe("Initial");
+    await input("Markdown source editor", "New edit");
+    await act(async () => { expect(await saveRef.current!.saveIfDirty!()).toBe(false); });
+    expect(harness.writeFile).not.toHaveBeenCalled();
+  });
+
+  it("keeps an older document's pending flush separate from a later discard", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const first = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(first.promise);
+    const oldSaved = vi.fn();
+    const newSaved = vi.fn();
+    await mount("Old", "old.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved: oldSaved });
+    await input("Markdown source editor", "First");
+    await advance();
+    await input("Markdown source editor", "Second");
+    await mount("New", "new.md", '"new"', undefined, { flushOnUnmount: true, onAutoSaved: newSaved });
+    saveRef.current!.discard!();
+    await act(async () => { first.resolve({ etag: "v1" }); });
+
+    expect(harness.writeFile).toHaveBeenLastCalledWith("old.md", "Second", '"v1"');
+    expect(oldSaved).toHaveBeenCalledExactlyOnceWith("old.md");
+    expect(newSaved).not.toHaveBeenCalled();
+  });
+
+  it("refreshes only once when Save & Close joins a pending split close", async () => {
+    harness.isExcalidraw = true;
+    const first = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(first.promise);
+    const onAutoSaved = vi.fn();
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await act(async () => { harness.excalidrawOnChange!("Mine"); });
+    await act(async () => {
+      const closing = saveRef.current!.saveIfDirty!();
+      const manual = saveRef.current!.save();
+      first.resolve({ etag: "v1" });
+      await Promise.all([closing, manual]);
+    });
+
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith("side.md");
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("shares the rejected save while loading the conflict for a second close", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const remote = deferred<{ content: string; etag: string }>();
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true });
+    harness.writeFile.mockRejectedValueOnce(Object.assign(new Error("Conflict"), { status: 409 }));
+    harness.readFile.mockReturnValueOnce(remote.promise);
+    await input("Markdown source editor", "Mine");
+    let first!: Promise<boolean>;
+    let second!: Promise<boolean>;
+    await act(async () => { first = saveRef.current!.saveIfDirty!(); });
+    await act(async () => { second = saveRef.current!.saveIfDirty!(); });
+    await act(async () => {
+      remote.resolve({ content: "Theirs", etag: '"theirs"' });
+      expect(await Promise.all([first, second])).toEqual([false, false]);
+    });
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(banner()!.textContent).toContain("before your edits were saved");
+    expect(sourceBox().value).toBe("Mine");
   });
 
   it("discard cancels pending autosave and skips unmount flush", async () => {
@@ -801,6 +994,76 @@ describe("changes made outside the editor", () => {
     expect(harness.writeFile).toHaveBeenCalledTimes(2);
     expect(harness.writeFile).toHaveBeenLastCalledWith("sketch.md", "excalidraw-v2", '"v1"');
     expect(onAutoSaved).toHaveBeenCalledWith("sketch.md");
+  });
+
+  it("flushes with the disk ETag accepted via Keep mine after an earlier save", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    harness.writeFile.mockResolvedValueOnce({ etag: "v1" });
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true });
+    await input("Markdown source editor", "First");
+    await advance();
+    await input("Markdown source editor", "Mine");
+    harness.readFile.mockResolvedValueOnce({ content: "Theirs", etag: '"v2"' });
+    await fileEvent({ op: "write", path: "side.md", etag: "v2" });
+    await click("Keep mine");
+    await unmount();
+
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(harness.writeFile).toHaveBeenLastCalledWith("side.md", "Mine", '"v2"');
+  });
+
+  it("does not retry a conflicting write after a newer edit and unmount", async () => {
+    localStorage.setItem("kiwifs-editor-mode", "source");
+    const saving = deferred<{ etag: string }>();
+    const onAutoSaved = vi.fn();
+    harness.writeFile.mockReturnValueOnce(saving.promise);
+    await mount("Initial", "side.md", '"v0"', undefined, { flushOnUnmount: true, onAutoSaved });
+    await input("Markdown source editor", "First");
+    await advance();
+    await input("Markdown source editor", "Second");
+    await unmount();
+    await act(async () => {
+      saving.reject(Object.assign(new Error("Conflict"), { status: 409 }));
+    });
+
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+    expect(onAutoSaved).not.toHaveBeenCalled();
+  });
+
+  it("flushes an Excalidraw undo to the original bytes after the in-flight edit lands", async () => {
+    harness.isExcalidraw = true;
+    const first = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(first.promise);
+    await mount("Original", "sketch.md", '"v0"', undefined, { flushOnUnmount: true });
+    await act(async () => { harness.excalidrawOnChange!("Changed"); });
+    let closing!: Promise<boolean>;
+    await act(async () => { closing = saveRef.current!.saveIfDirty!(); });
+    await act(async () => { harness.excalidrawOnChange!("Original"); });
+    await unmount();
+    expect(harness.writeFile).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      first.resolve({ etag: "v1" });
+      await closing;
+    });
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(harness.writeFile).toHaveBeenLastCalledWith("sketch.md", "Original", '"v1"');
+  });
+
+  it("keeps a late Excalidraw flush from changing the next document's ETag", async () => {
+    harness.isExcalidraw = true;
+    const flush = deferred<{ etag: string }>();
+    harness.writeFile.mockReturnValueOnce(flush.promise);
+    await mount("Old", "old.md", '"old"', undefined, { flushOnUnmount: true });
+    await act(async () => { harness.excalidrawOnChange!("Old edit"); });
+    await mount("New", "new.md", '"new"', undefined, { flushOnUnmount: true });
+    expect(harness.writeFile).toHaveBeenCalledWith("old.md", "Old edit", '"old"');
+    await act(async () => { flush.resolve({ etag: "old-edit" }); });
+    await act(async () => { harness.excalidrawOnChange!("New edit"); });
+    await act(async () => { await saveRef.current!.saveIfDirty!(); });
+
+    expect(harness.writeFile).toHaveBeenCalledTimes(2);
+    expect(harness.writeFile).toHaveBeenLastCalledWith("new.md", "New edit", '"new"');
   });
 
   it("excalidraw discard suppresses unmount flush", async () => {

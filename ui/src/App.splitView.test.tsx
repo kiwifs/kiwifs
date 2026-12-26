@@ -63,11 +63,13 @@ vi.mock("./components/KiwiEditor", () => ({
   KiwiEditor: ({
     path,
     saveRef,
+    onClose,
     flushOnUnmount,
     onAutoSaved,
   }: {
     path: string;
     saveRef?: React.MutableRefObject<SaveHandle | null>;
+    onClose: () => void;
     flushOnUnmount?: boolean;
     onAutoSaved?: (p: string) => void;
   }) => {
@@ -118,6 +120,7 @@ vi.mock("./components/KiwiEditor", () => ({
 
     return (
       <div data-testid="mock-editor" data-path={path} data-scope={scope || "main"}>
+        <button type="button" data-action="close-editor" onClick={onClose}>Close</button>
         <input
           aria-label={`Editor for ${path}`}
           value={text}
@@ -333,6 +336,27 @@ describe("App split view integration", () => {
     await flush();
     expect(container.querySelector('[data-testid="mock-graph"]')).not.toBeNull();
     expect(editorHarness.unmountFlush).toHaveBeenCalledWith("notes/other.md", "draft-4", null);
+  });
+
+  it("keeps the split editor open if its own Close button cannot save", async () => {
+    await renderAt("/page/notes/alpha.md");
+    await act(async () => pressChord("\\"));
+    await flush();
+    const edit = container.querySelector<HTMLButtonElement>('[data-testid="page-split"] [data-action="edit"]')!;
+    await act(async () => edit.click());
+    const input = container.querySelector<HTMLInputElement>('input[aria-label^="Editor for "]')!;
+    await act(async () => setInputValue(input, "draft"));
+    const close = container.querySelector<HTMLButtonElement>('[data-action="close-editor"]')!;
+    editorHarness.saveImpl.mockResolvedValueOnce(false);
+    await act(async () => close.click());
+    expect(container.contains(input)).toBe(true);
+    expect(input.value).toBe("draft");
+    expect(editorHarness.unmountFlush).not.toHaveBeenCalled();
+
+    await act(async () => close.click());
+    expect(container.querySelector('[data-testid="mock-editor"]')).toBeNull();
+    expect(container.querySelector('[data-testid="page-split"]')).not.toBeNull();
+    expect(editorHarness.saveImpl).toHaveBeenCalledTimes(2);
   });
 
   it("updates or closes the secondary pane when the main page is moved or deleted", async () => {
