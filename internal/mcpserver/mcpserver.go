@@ -53,7 +53,9 @@ func New(opts Options) (*server.MCPServer, Backend, error) {
 	case opts.Remote != "":
 		backend = NewRemoteBackend(opts.Remote, opts.APIKey, opts.Space)
 	default:
-		backend = NewLocalBackend(opts.Root)
+		lb := NewLocalBackend(opts.Root)
+		lb.confineFiles = opts.HTTP
+		backend = lb
 	}
 
 	em := opts.Emitter

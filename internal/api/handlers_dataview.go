@@ -156,12 +156,16 @@ func (h *Handlers) QueryAggregate(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
-	wheres := c.QueryParams()["where"]
-	for _, w := range wheres {
-		if _, err := dataview.ParseExpr(w); err != nil {
+	var whereSQL []string
+	var whereArgs []any
+	for _, w := range c.QueryParams()["where"] {
+		sql, params, err := dataview.CompileWhere(w)
+		if err != nil {
 			return echo.NewHTTPError(http.StatusBadRequest,
 				fmt.Sprintf("invalid where expression: %v", err))
 		}
+		whereSQL = append(whereSQL, "("+sql+")")
+		whereArgs = append(whereArgs, params...)
 	}
 
 	pathPrefix := c.QueryParam("path_prefix")
@@ -196,9 +200,8 @@ func (h *Handlers) QueryAggregate(c echo.Context) error {
 		conditions = append(conditions, `path LIKE ? ESCAPE '\'`)
 		args = append(args, search.LikePrefix(pathPrefix))
 	}
-	for _, w := range wheres {
-		conditions = append(conditions, w)
-	}
+	conditions = append(conditions, whereSQL...)
+	args = append(args, whereArgs...)
 
 	if len(conditions) > 0 {
 		sb.WriteString(" WHERE " + strings.Join(conditions, " AND "))

@@ -814,6 +814,9 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 	if !ok {
 		return nil, fmt.Errorf("aggregate requires sqlite search backend")
 	}
+	if groupBy == "" || !dataview.ValidFieldName(groupBy) {
+		return nil, fmt.Errorf("invalid group_by field %q", groupBy)
+	}
 
 	calcs, err := parseCalcSpecsLocal(calc)
 	if err != nil {
@@ -845,7 +848,12 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 		args = append(args, search.LikePrefix(pathPrefix))
 	}
 	if where != "" {
-		conditions = append(conditions, where)
+		whereSQL, whereArgs, err := dataview.CompileWhere(where)
+		if err != nil {
+			return nil, fmt.Errorf("invalid where expression: %w", err)
+		}
+		conditions = append(conditions, "("+whereSQL+")")
+		args = append(args, whereArgs...)
 	}
 	if len(conditions) > 0 {
 		sb.WriteString(" WHERE " + strings.Join(conditions, " AND "))
@@ -910,7 +918,12 @@ func parseCalcSpecsLocal(raw string) ([]localCalcSpec, error) {
 			continue
 		}
 		fn, field, ok := strings.Cut(p, ":")
-		if !ok || field == "" {
+		if !ok || field == "" || !dataview.ValidFieldName(field) {
+			return nil, fmt.Errorf("invalid calc %q", p)
+		}
+		switch fn {
+		case "avg", "sum", "min", "max":
+		default:
 			return nil, fmt.Errorf("invalid calc %q", p)
 		}
 		specs = append(specs, localCalcSpec{fn: fn, field: field})

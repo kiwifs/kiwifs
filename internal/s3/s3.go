@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"mime"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
@@ -81,7 +82,7 @@ func (s *Server) Handler() http.Handler {
 		token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 		write := r.Method != http.MethodGet && r.Method != http.MethodHead
 		bucket, _, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-		if !s.allow(bucket, token, write) {
+		if !s.allow(bucket, token, write) || !s.allowCopySource(r, token) {
 			// gofakes3's response framing is XML; replicate so a denied
 			// client sees the same error shape it would for any other
 			// failure rather than a free-form text body that breaks
@@ -108,6 +109,25 @@ func (s *Server) allow(bucket, token string, write bool) bool {
 		}
 	}
 	return false
+}
+
+// allowCopySource authorizes the source of a CopyObject. gofakes3 reads
+// the source from whichever bucket X-Amz-Copy-Source names, so a key for
+// the destination space alone must not be enough to read another space.
+func (s *Server) allowCopySource(r *http.Request, token string) bool {
+	for _, src := range r.Header.Values("X-Amz-Copy-Source") {
+		raw, _, _ := strings.Cut(strings.TrimPrefix(src, "/"), "/")
+		buckets := []string{raw}
+		if unescaped, err := url.PathUnescape(raw); err == nil && unescaped != raw {
+			buckets = append(buckets, unescaped)
+		}
+		for _, b := range buckets {
+			if !s.allow(b, token, false) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // weakETag derives a cheap tag from size+mtime. Suitable for HEAD and
