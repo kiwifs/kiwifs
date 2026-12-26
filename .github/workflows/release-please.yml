@@ -256,6 +256,7 @@ jobs:
         with:
           pattern: kiwifs-*
           path: artifacts
+          merge-multiple: true
 
       - name: Attach binaries to release
         run: |
