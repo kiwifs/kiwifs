@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.21.4](https://github.com/kiwifs/kiwifs/compare/v0.21.3...v0.21.4) (2026-12-27)
+
+
+### Features
+
+* **links:** parse cross-space wiki links without local fallback ([#680](https://github.com/kiwifs/kiwifs/issues/680)) ([b77f1ba](https://github.com/kiwifs/kiwifs/commit/b77f1baa9d62fa53790033d1ffb70372530bd731))
+
+
+### Bug Fixes
+
+* **similar:** keep huge profile weights from collapsing Gower distance to 0 ([#681](https://github.com/kiwifs/kiwifs/issues/681)) ([c53f294](https://github.com/kiwifs/kiwifs/commit/c53f29444bbe46b159acdc6a4811b49525951376))
+* **similar:** quote match JSON paths, match PathPrefix literally, extract nested inline vectors, and guard Gower edge cases ([#647](https://github.com/kiwifs/kiwifs/issues/647)) ([0bd214e](https://github.com/kiwifs/kiwifs/commit/0bd214e309e8516e2b21c856c754b34bc548535e))
+* **similar:** quote match JSON paths, match PathPrefix literally, extract nested inline vectors, and guard Gower edge cases ([#647](https://github.com/kiwifs/kiwifs/issues/647)) ([31d4734](https://github.com/kiwifs/kiwifs/commit/31d47349711f6029b3bae7ef4c7900c6b2f093c2))
+* **ui:** split view follow-ups (per-pane widget state, save on close, stale pane sync, ToC hash) ([#631](https://github.com/kiwifs/kiwifs/issues/631)) ([14a6cc1](https://github.com/kiwifs/kiwifs/commit/14a6cc1183e9089fc6f425e6644b63f91ff233d7))
+* **workspace:** use slash paths for embedded template discovery on Windows ([#673](https://github.com/kiwifs/kiwifs/issues/673)) ([3cc3d07](https://github.com/kiwifs/kiwifs/commit/3cc3d0715d5e3e43e439de62fa98c8c94b36c9dc))
+
 ## [0.21.3](https://github.com/kiwifs/kiwifs/compare/v0.21.2...v0.21.3) (2026-12-25)
 
 
