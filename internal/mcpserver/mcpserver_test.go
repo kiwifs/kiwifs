@@ -346,6 +346,40 @@ type = "none"
 	}
 }
 
+func TestHTTPAuthRemoteProxyRequiresItsKey(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	})
+	cases := []struct {
+		name   string
+		opts   Options
+		header string
+		want   int
+	}{
+		{"anonymous", Options{Remote: "https://kiwi.example", APIKey: "upstream"}, "", http.StatusUnauthorized},
+		{"wrong key", Options{Remote: "https://kiwi.example", APIKey: "upstream"}, "Bearer wrong", http.StatusUnauthorized},
+		{"proxy key", Options{Remote: "https://kiwi.example", APIKey: "upstream"}, "Bearer upstream", http.StatusNoContent},
+		{"keyless upstream stays open", Options{Remote: "https://kiwi.example"}, "", http.StatusNoContent},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			auth, err := httpAuth(tc.opts)
+			if err != nil {
+				t.Fatalf("httpAuth: %v", err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			if tc.header != "" {
+				req.Header.Set("Authorization", tc.header)
+			}
+			rec := httptest.NewRecorder()
+			requireKey(auth, next).ServeHTTP(rec, req)
+			if rec.Code != tc.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tc.want)
+			}
+		})
+	}
+}
+
 func TestHTTPAuthRefusesOIDC(t *testing.T) {
 	root := writeMCPAuthConfig(t, `
 [auth]
