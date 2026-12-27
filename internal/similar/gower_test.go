@@ -260,6 +260,67 @@ func TestGowerCategoricalListsCompareAsSets(t *testing.T) {
 	if d, _, _ := Distance(fields, nil, a, c); d != 1 {
 		t.Errorf("disjoint list distance = %v, want 1", d)
 	}
+
+	// []string from Go/inline callers must canonicalize the same way as []any
+	// from JSON, and duplicate elements must not break set equality.
+	strList := map[string]any{"tags": []string{" MIT ", "CSV", "mit"}}
+	dupAny := map[string]any{"tags": []any{"csv", "mit", "MIT"}}
+	if d, _, _ := Distance(fields, nil, strList, a); d != 0 {
+		t.Errorf("[]string vs []any distance = %v, want 0", d)
+	}
+	if d, _, _ := Distance(fields, nil, dupAny, a); d != 0 {
+		t.Errorf("duplicate elements distance = %v, want 0", d)
+	}
+}
+
+func TestGowerNonFiniteFloatsAndWeights(t *testing.T) {
+	fields := []Field{
+		{Name: "x", Kind: Numeric},
+		{Name: "y", Kind: Numeric},
+	}
+	rows := []map[string]any{
+		{"x": float32(0), "y": 0.0},
+		{"x": float32(10), "y": 10.0},
+		{"x": float32(math.NaN()), "y": 5.0},
+		{"x": float32(math.Inf(1)), "y": 5.0},
+		{"x": float32(math.Inf(-1)), "y": 5.0},
+	}
+	ranges := ComputeRanges(fields, rows)
+	if !ranges["x"].Valid || ranges["x"].Min != 0 || ranges["x"].Max != 10 {
+		t.Fatalf("ranges[x] = %+v, want [0, 10] ignoring float32 NaN/Inf", ranges["x"])
+	}
+
+	// A float32 NaN/Inf value must be skipped as non-numeric, not poison the distance.
+	d, comparable, contribs := Distance(fields, ranges, rows[0], rows[2])
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		t.Fatalf("distance with float32 NaN = %v, want finite", d)
+	}
+	assertClose(t, d, 0.5, "float32 NaN skipped")
+	if comparable != 1 || !contribs[0].Skipped {
+		t.Errorf("comparable=%d contribs[0].Skipped=%v, want 1 and true", comparable, contribs[0].Skipped)
+	}
+
+	// Non-finite weights fall back to 1 instead of producing NaN.
+	badWeights := []Field{
+		{Name: "x", Kind: Numeric, Weight: math.NaN()},
+		{Name: "y", Kind: Numeric, Weight: math.Inf(1)},
+	}
+	d, _, _ = Distance(badWeights, ranges, rows[0], map[string]any{"x": 0.0, "y": 10.0})
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		t.Fatalf("distance with non-finite weights = %v, want finite 0.5", d)
+	}
+	assertClose(t, d, 0.5, "non-finite weights default to 1")
+
+	// Huge opposite-signed values whose span overflows float64 must still
+	// produce a finite distance in [0, 1].
+	hugeFields := []Field{{Name: "v", Kind: Numeric}}
+	hugeRows := []map[string]any{{"v": -1e308}, {"v": 1e308}}
+	hugeRanges := ComputeRanges(hugeFields, hugeRows)
+	d, _, _ = Distance(hugeFields, hugeRanges, hugeRows[0], hugeRows[1])
+	if math.IsNaN(d) || math.IsInf(d, 0) {
+		t.Fatalf("extreme range distance = %v, want 1", d)
+	}
+	assertClose(t, d, 1.0, "extreme range endpoints")
 }
 
 func TestParseFieldKind(t *testing.T) {

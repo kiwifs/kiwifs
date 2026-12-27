@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 )
@@ -74,7 +75,7 @@ func coverageOf(contribs []Contribution) float64 {
 	var total, present float64
 	for _, c := range contribs {
 		w := c.Weight
-		if w <= 0 {
+		if w <= 0 || math.IsNaN(w) || math.IsInf(w, 0) {
 			w = 1
 		}
 		total += w
@@ -135,12 +136,24 @@ func New(db *sql.DB, profiles []Profile) (*Index, error) {
 		if len(p.Fields) == 0 {
 			return nil, fmt.Errorf("similarity profile %q: at least one numeric or categorical field is required", name)
 		}
-		for _, f := range p.Fields {
-			if strings.TrimSpace(f.Name) == "" {
+		fields := make([]Field, len(p.Fields))
+		for i, f := range p.Fields {
+			fname := strings.TrimSpace(f.Name)
+			if fname == "" {
 				return nil, fmt.Errorf("similarity profile %q: field name is required", name)
 			}
+			f.Name = fname
+			fields[i] = f
 		}
 		p.Name = name
+		p.Fields = fields
+		if p.Match != nil {
+			matchCopy := make(map[string]string, len(p.Match))
+			for k, v := range p.Match {
+				matchCopy[k] = v
+			}
+			p.Match = matchCopy
+		}
 		idx.profiles[name] = p
 		idx.names = append(idx.names, name)
 	}
@@ -194,9 +207,13 @@ func (idx *Index) Similar(ctx context.Context, q Query) (*Result, error) {
 		queryVector = ExtractVector(fm, profile.Fields)
 	}
 	// An inline vector layers over the page's own values, so an agent can
-	// ask "this dataset, but if it were unordered".
-	for key, v := range q.Vector {
-		queryVector[key] = v
+	// ask "this dataset, but if it were unordered". Running ExtractVector
+	// lets callers pass either flat dotted keys ("stats.ordered") or nested
+	// frontmatter objects ({"stats": {"ordered": false}}).
+	if len(q.Vector) > 0 {
+		for key, v := range ExtractVector(q.Vector, profile.Fields) {
+			queryVector[key] = v
+		}
 	}
 
 	// The query participates in range computation so an out-of-corpus case
@@ -266,23 +283,29 @@ func (idx *Index) loadCandidates(ctx context.Context, p Profile) ([]candidate, b
 		args   []any
 		fields = p.Fields
 	)
-	for key, want := range p.Match {
+	matchKeys := make([]string, 0, len(p.Match))
+	for key := range p.Match {
+		matchKeys = append(matchKeys, key)
+	}
+	// Sort match keys before building conds/args so SQL and bound parameters
+	// stay deterministic and aligned.
+	sort.Strings(matchKeys)
+	for _, key := range matchKeys {
 		jsonPath, err := jsonPathFor(key)
 		if err != nil {
 			return nil, false, fmt.Errorf("profile %q match: %w", p.Name, err)
 		}
 		conds = append(conds, "json_extract(frontmatter, ?) = ?")
-		args = append(args, jsonPath, want)
+		args = append(args, jsonPath, p.Match[key])
 	}
 	if p.PathPrefix != "" {
-		conds = append(conds, "path LIKE ? || '%'")
-		args = append(args, p.PathPrefix)
+		// substr avoids LIKE wildcards (_, %) and ASCII case-folding.
+		conds = append(conds, "substr(path, 1, length(?)) = ?")
+		args = append(args, p.PathPrefix, p.PathPrefix)
 	}
 
 	query := "SELECT path, frontmatter FROM file_meta"
 	if len(conds) > 0 {
-		// Match keys are sorted so the emitted SQL is deterministic.
-		sort.Strings(conds)
 		query += " WHERE " + strings.Join(conds, " AND ")
 	}
 	query += " ORDER BY path ASC LIMIT ?"
@@ -358,12 +381,20 @@ func lookupPath(fm map[string]any, path string) (any, bool) {
 	}
 	var cur any = fm
 	for _, part := range parts {
-		m, ok := cur.(map[string]any)
-		if !ok {
-			return nil, false
-		}
-		cur, ok = m[part]
-		if !ok {
+		switch m := cur.(type) {
+		case map[string]any:
+			var ok bool
+			cur, ok = m[part]
+			if !ok {
+				return nil, false
+			}
+		case map[any]any:
+			var ok bool
+			cur, ok = m[part]
+			if !ok {
+				return nil, false
+			}
+		default:
 			return nil, false
 		}
 	}
@@ -371,19 +402,31 @@ func lookupPath(fm map[string]any, path string) (any, bool) {
 }
 
 // jsonPathFor turns a frontmatter field name into a json_extract path,
-// rejecting anything that could break out of the quoted path literal.
+// quoting each segment and rejecting empty segments or characters outside
+// [A-Za-z0-9_-].
 func jsonPathFor(field string) (string, error) {
 	f := strings.TrimSpace(field)
 	if f == "" {
 		return "", fmt.Errorf("empty field name")
 	}
-	for _, r := range f {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
-		case r == '_' || r == '-' || r == '.':
-		default:
+	segs := strings.Split(f, ".")
+	var sb strings.Builder
+	sb.WriteByte('$')
+	for _, seg := range segs {
+		if seg == "" {
 			return "", fmt.Errorf("invalid field name %q", field)
 		}
+		for _, r := range seg {
+			switch {
+			case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+			case r == '_' || r == '-':
+			default:
+				return "", fmt.Errorf("invalid field name %q", field)
+			}
+		}
+		sb.WriteString(`."`)
+		sb.WriteString(seg)
+		sb.WriteByte('"')
 	}
-	return "$." + f, nil
+	return sb.String(), nil
 }
