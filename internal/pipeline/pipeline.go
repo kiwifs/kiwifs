@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"os"
 	"path/filepath"
@@ -231,13 +232,31 @@ const (
 	WriteKindAppend
 )
 
+// checkIfMatch applies RFC 9110 §13.1.1: If-Match is false when the file
+// does not exist, and "*" matches any current version.
+func (p *Pipeline) checkIfMatch(ctx context.Context, path, want string) error {
+	current, err := p.Store.Read(ctx, path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ErrConflict
+	}
+	if err != nil {
+		return err
+	}
+	if want != "*" && ETag(current) != want {
+		return ErrConflict
+	}
+	return nil
+}
+
 // WriteOpts carries the optional knobs that don't fit Write's hot signature.
 // Today only IfMatch is set; new fields go here so callers don't churn.
 type WriteOpts struct {
-	// IfMatch, if non-empty, must match the current file's ETag. The check
-	// runs inside writeMu so two concurrent writers with the same stale tag
-	// can't both pass. Empty value disables the check (create-or-overwrite
-	// semantics for callers that don't use optimistic locking).
+	// IfMatch, if non-empty, must match the current file's ETag ("*" matches
+	// any existing file). A missing file never matches, so a stale save can't
+	// recreate a page deleted since it was read. The check runs inside
+	// writeMu so two concurrent writers with the same stale tag can't both
+	// pass. Empty value disables the check (create-or-overwrite semantics for
+	// callers that don't use optimistic locking).
 	IfMatch string
 }
 
@@ -725,19 +744,11 @@ func (p *Pipeline) WriteWithOpts(ctx context.Context, path string, content []byt
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	if opts.IfMatch != "" && opts.IfMatch != "*" {
-		if current, err := p.Store.Read(ctx, path); err == nil {
-			if ETag(current) != opts.IfMatch {
-				return Result{}, ErrConflict
-			}
+	if opts.IfMatch != "" {
+		if err := p.checkIfMatch(ctx, path, opts.IfMatch); err != nil {
+			return Result{}, err
 		}
-		// Missing file with If-Match set: treat as create-allowed (matches
-		// the previous handler-side behaviour and RFC 7232 §3.1, which
-		// applies If-Match only when the resource exists).
 	}
-	// If-Match: * means "match any existing representation" per RFC 7232 §3.1.
-	// We skip the ETag comparison — the precondition succeeds as long as the
-	// resource exists. For new files (create), * is a no-op.
 	if err := p.rejectAppendOnlyOverwrite(ctx, path); err != nil {
 		return Result{}, err
 	}
@@ -1000,11 +1011,11 @@ func (p *Pipeline) BulkWriteIfMatch(ctx context.Context, files []struct {
 		return nil, err
 	}
 	for path, want := range ifMatch {
-		if want == "" || want == "*" {
+		if want == "" {
 			continue
 		}
-		if current, err := p.Store.Read(ctx, path); err == nil && ETag(current) != want {
-			return nil, fmt.Errorf("%w: %s", ErrConflict, path)
+		if err := p.checkIfMatch(ctx, path, want); err != nil {
+			return nil, fmt.Errorf("%w: %s", err, path)
 		}
 	}
 	if err := p.rejectAppendOnlyBulkOverwrite(ctx, files); err != nil {
