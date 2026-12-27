@@ -3305,7 +3305,7 @@ func serveHTTP(s *server.MCPServer, opts Options) error {
 	if err != nil {
 		return err
 	}
-	stderr.Printf("serving MCP Streamable HTTP on http://localhost:%d/mcp", opts.Port)
+	stderr.Printf("serving MCP Streamable HTTP on http://0.0.0.0:%d/mcp (all interfaces)", opts.Port)
 	return http.ListenAndServe(addr, newHTTPHandler(s, time.Now(), auth))
 }
 
@@ -3325,6 +3325,11 @@ func httpAuth(opts Options) (*protoauth.Checker, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return nil, err
 		}
+	}
+	// A --remote proxy forwards every call with the operator's key, so an
+	// open proxy would hand that key's access to anyone who can reach it.
+	if opts.Remote != "" && opts.APIKey != "" {
+		auth = config.AuthConfig{Type: "apikey", APIKey: opts.APIKey}
 	}
 	c, err := protoauth.New(auth)
 	if err != nil {

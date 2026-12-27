@@ -25,7 +25,10 @@ Backend modes:
 
 Transports:
   stdio            Default transport for clients that launch KiwiFS as a subprocess
-  --http           Streamable HTTP transport served at /mcp`,
+  --http           Streamable HTTP transport served at /mcp on all interfaces.
+                   With --root it enforces the knowledge base's [auth]; with
+                   --remote and --api-key, callers must send
+                   "Authorization: Bearer <api-key>".`,
 	Example: `  kiwifs mcp --root ~/knowledge
   kiwifs mcp --remote http://localhost:3333
   kiwifs mcp --remote http://kiwifs.example.com:3333 --api-key $KIWI_API_KEY
@@ -37,7 +40,7 @@ Transports:
 func init() {
 	mcpCmd.Flags().String("root", "", "knowledge root directory (in-process mode)")
 	mcpCmd.Flags().String("remote", "", "KiwiFS server URL (proxy mode)")
-	mcpCmd.Flags().String("api-key", "", "API key for remote server")
+	mcpCmd.Flags().String("api-key", "", "API key for remote server (also required from callers with --http)")
 	mcpCmd.Flags().String("space", "default", "space to scope operations to")
 	mcpCmd.Flags().Bool("http", false, "serve MCP over Streamable HTTP instead of stdio")
 	mcpCmd.Flags().Int("port", 8181, "HTTP MCP port (used with --http)")
