@@ -24,6 +24,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "@kw/lib/api";
 import { figureClassName } from "@kw/lib/figureLayout";
+import { usePageScope } from "@kw/lib/pageScope";
 import { playbackKeyAction, usePlayback, type Step } from "@kw/widgets/usePlayback";
 import { PlaybackControls } from "@kw/widgets/PlaybackControls";
 import { currentHostTheme, readHostTheme, subscribeHostTheme, type HostTheme } from "./kiwiApp/hostTheme";
@@ -123,6 +124,9 @@ export function KiwiApp({ source, meta, pagePath }: KiwiAppProps) {
     }));
   }, [registration]);
 
+  const pageScope = usePageScope();
+  const pageScopeRef = useRef(pageScope);
+  pageScopeRef.current = pageScope;
   const pb = usePlayback(steps, {
     containerRef: figureRef,
     // Until the app registers steps there is nothing to own a `#?step=` key.
@@ -189,7 +193,7 @@ export function KiwiApp({ source, meta, pagePath }: KiwiAppProps) {
           p.stop();
           break;
         case "key":
-          playbackKeyAction(String(d.key), p.clockId);
+          playbackKeyAction(String(d.key), p.clockId, pageScopeRef.current);
           break;
       }
     }

@@ -9,6 +9,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { ensureRootTracking, keyBelongsTo, partHasFocus, useWidgetRoot } from "./widgetRoot";
+import { DEFAULT_PAGE_SCOPE, usePageScope } from "@kw/lib/pageScope";
 import {
   anonymousClockId,
   clockSnapshot,
@@ -123,26 +124,26 @@ export const PLAYBACK_KEYS: readonly string[] = [" ", "ArrowRight", "ArrowLeft",
  * Apply a playback key to a clock. Returns false for a key that is not one,
  * so the caller can leave the event alone. Focus checks are the caller's.
  */
-export function playbackKeyAction(key: string, clockId: string): boolean {
+export function playbackKeyAction(key: string, clockId: string, scope = DEFAULT_PAGE_SCOPE): boolean {
   if (!clockId) return false;
   switch (key) {
     case " ":
-      if (clockSnapshot(clockId).playing) setClockPlaying(clockId, false);
-      else playClock(clockId);
+      if (clockSnapshot(clockId, scope).playing) setClockPlaying(clockId, false, scope);
+      else playClock(clockId, scope);
       return true;
     case "ArrowRight":
     case "ArrowLeft":
-      setClockPlaying(clockId, false);
-      stepClock(clockId, key === "ArrowRight" ? 1 : -1, { persist: true });
+      setClockPlaying(clockId, false, scope);
+      stepClock(clockId, key === "ArrowRight" ? 1 : -1, { persist: true }, scope);
       return true;
     case "Home":
     case "End":
-      setClockPlaying(clockId, false);
-      seekClock(clockId, key === "Home" ? 0 : clockSnapshot(clockId).total - 1, { persist: true });
+      setClockPlaying(clockId, false, scope);
+      seekClock(clockId, key === "Home" ? 0 : clockSnapshot(clockId, scope).total - 1, { persist: true }, scope);
       return true;
     case "r":
-      setClockPlaying(clockId, false);
-      seekClock(clockId, 0, { persist: true });
+      setClockPlaying(clockId, false, scope);
+      seekClock(clockId, 0, { persist: true }, scope);
       return true;
   }
   return false;
@@ -163,6 +164,7 @@ export function usePlayback<T>(
   const total = Math.max(1, list.length);
   const widgetRoot = useWidgetRoot();
   const inheritedClock = useClockId();
+  const scope = usePageScope();
 
   const optedOut = opts.clock === null;
   const namedId = optedOut ? null : (opts.clock ?? inheritedClock ?? null);
@@ -179,9 +181,9 @@ export function usePlayback<T>(
 
   useLayoutEffect(() => {
     if (namedId) return;
-    const id = optedOut ? privateClockId(member) : anonymousClockId(member);
+    const id = optedOut ? privateClockId(member, scope) : anonymousClockId(member, scope);
     if (id !== ownId) setOwnId(id);
-  }, [namedId, optedOut, ownId, member]);
+  }, [namedId, optedOut, ownId, member, scope]);
 
   const listRef = useRef(list);
   listRef.current = list;
@@ -191,8 +193,8 @@ export function usePlayback<T>(
   }, []);
 
   const subscribe = useCallback(
-    (fn: () => void) => (clockId ? subscribeClock(clockId, kind, fn) : noopUnsubscribe),
-    [clockId, kind],
+    (fn: () => void) => (clockId ? subscribeClock(clockId, kind, fn, scope) : noopUnsubscribe),
+    [clockId, kind, scope],
   );
   // Before the first commit nothing is registered; render a still frame
   // rather than touching the store from render.
@@ -200,7 +202,7 @@ export function usePlayback<T>(
     () => ({ id: "", step: 0, playing: false, speed: 1, total, blocked }),
     [total, blocked],
   );
-  const read = useCallback(() => (clockId ? clockSnapshot(clockId) : local), [clockId, local]);
+  const read = useCallback(() => (clockId ? clockSnapshot(clockId, scope) : local), [clockId, local, scope]);
   const snapshot = useSyncExternalStore(subscribe, read, read);
 
   // Joining can move the step (a deep link, a longer member). The store only
@@ -209,15 +211,15 @@ export function usePlayback<T>(
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   useLayoutEffect(() => {
     if (!clockId) return;
-    const after = joinClock(clockId, kind, member, { total, stepAt, interval, loop, blocked });
+    const after = joinClock(clockId, kind, member, { total, stepAt, interval, loop, blocked }, scope);
     if (after !== snapshot) rerender();
     // `snapshot` is read for this commit only; it must not re-run the join.
-  }, [clockId, kind, member, total, stepAt, interval, loop, blocked]);
+  }, [clockId, kind, member, total, stepAt, interval, loop, blocked, scope]);
 
   useLayoutEffect(() => {
     if (!clockId) return;
-    return () => leaveClock(clockId, member);
-  }, [clockId, member]);
+    return () => leaveClock(clockId, member, scope);
+  }, [clockId, member, scope]);
 
   const currentStep = Math.max(0, Math.min(snapshot.step, total - 1));
   const clockTotal = Math.max(total, snapshot.total);
@@ -225,46 +227,46 @@ export function usePlayback<T>(
   const speed = snapshot.speed;
 
   const stop = useCallback(() => {
-    if (clockId) setClockPlaying(clockId, false);
-  }, [clockId]);
+    if (clockId) setClockPlaying(clockId, false, scope);
+  }, [clockId, scope]);
 
   const play = useCallback(() => {
-    if (clockId) playClock(clockId);
-  }, [clockId]);
+    if (clockId) playClock(clockId, scope);
+  }, [clockId, scope]);
 
   const stepForward = useCallback(() => {
-    if (clockId) stepClock(clockId, 1, { persist: true });
-  }, [clockId]);
+    if (clockId) stepClock(clockId, 1, { persist: true }, scope);
+  }, [clockId, scope]);
 
   const stepBack = useCallback(() => {
-    if (clockId) stepClock(clockId, -1, { persist: true });
-  }, [clockId]);
+    if (clockId) stepClock(clockId, -1, { persist: true }, scope);
+  }, [clockId, scope]);
 
   const reset = useCallback(() => {
     if (!clockId) return;
-    setClockPlaying(clockId, false);
-    seekClock(clockId, 0, { persist: true });
-  }, [clockId]);
+    setClockPlaying(clockId, false, scope);
+    seekClock(clockId, 0, { persist: true }, scope);
+  }, [clockId, scope]);
 
   const seek = useCallback(
     (s: number) => {
-      if (clockId) seekClock(clockId, s, { persist: true });
+      if (clockId) seekClock(clockId, s, { persist: true }, scope);
     },
-    [clockId],
+    [clockId, scope],
   );
 
   const setSpeed = useCallback(
     (s: number) => {
-      if (clockId) setClockSpeed(clockId, s);
+      if (clockId) setClockSpeed(clockId, s, scope);
     },
-    [clockId],
+    [clockId, scope],
   );
 
   const cycleSpeed = useCallback(() => {
     if (!clockId) return;
-    const idx = SPEED_PRESETS.indexOf(clockSnapshot(clockId).speed);
-    setClockSpeed(clockId, SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length]!);
-  }, [clockId]);
+    const idx = SPEED_PRESETS.indexOf(clockSnapshot(clockId, scope).speed);
+    setClockSpeed(clockId, SPEED_PRESETS[(idx + 1) % SPEED_PRESETS.length]!, scope);
+  }, [clockId, scope]);
 
   const current = useMemo(
     () => (list.length ? normalizeStep<T>(list[Math.min(currentStep, list.length - 1)]) : (EMPTY_STEP as Step<T>)),
@@ -272,12 +274,12 @@ export function usePlayback<T>(
   );
 
   useEffect(() => {
-    if (autoPlay && clockId) playClock(clockId);
-  }, [autoPlay, clockId]);
+    if (autoPlay && clockId) playClock(clockId, scope);
+  }, [autoPlay, clockId, scope]);
 
   /** Scroll a deep-linked widget into view once, so the link lands on it. */
   useEffect(() => {
-    if (!clockId || optedOut || !consumeDeepLink(clockId)) return;
+    if (!clockId || optedOut || !consumeDeepLink(clockId, scope)) return;
     const el = containerRef?.current ?? widgetRoot?.current;
     if (!el) return;
     const timer = setTimeout(() => {
@@ -286,7 +288,7 @@ export function usePlayback<T>(
       setTimeout(() => el.classList.remove("kiwi-widget-flash"), 1200);
     }, 120);
     return () => clearTimeout(timer);
-  }, [clockId, optedOut, containerRef, widgetRoot]);
+  }, [clockId, optedOut, containerRef, widgetRoot, scope]);
 
   useEffect(() => {
     if (!clockId) return;
@@ -310,13 +312,13 @@ export function usePlayback<T>(
       if (partFocused && ke.key !== "r") return;
       if (ke.key === " " && tag === "BUTTON") return;
       ke.preventDefault();
-      playbackKeyAction(ke.key, clockId);
+      playbackKeyAction(ke.key, clockId, scope);
     };
     target.addEventListener("keydown", handler);
     return () => target.removeEventListener("keydown", handler);
-  }, [containerRef, widgetRoot, clockId]);
+  }, [containerRef, widgetRoot, clockId, scope]);
 
-  const linkId = optedOut ? undefined : (clockId ?? undefined);
+  const linkId = optedOut || scope !== DEFAULT_PAGE_SCOPE ? undefined : (clockId ?? undefined);
   const controls = useMemo<PlaybackControlsBinding>(() => ({
     currentStep,
     totalSteps: clockTotal,

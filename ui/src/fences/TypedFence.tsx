@@ -9,6 +9,7 @@
 
 import {
   Suspense,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -32,6 +33,7 @@ import {
 import { WidgetLayout, WidgetPanel } from "@kw/widgets/WidgetLayout";
 import { ErrorBoundary } from "@kw/components/ErrorBoundary";
 import { figureClassName } from "@kw/lib/figureLayout";
+import { usePageScope } from "@kw/lib/pageScope";
 import { pageVars, referencedVars, subscribePageVars, substitutePageVars } from "@kw/lib/pageVars";
 import { parseFence } from "./parseFence";
 import { parseFenceMeta, type FenceMeta } from "./meta";
@@ -54,11 +56,14 @@ export function TypedFence(props: TypedFenceProps) {
 }
 
 function TypedFenceRoot({ spec, source, meta, onNavigate }: TypedFenceProps) {
+  const scope = usePageScope();
   const fenceMeta = useMemo(() => parseFenceMeta(meta), [meta]);
   // A fence can read a page variable a reader is dragging: `values: [1, $n]`.
   // Substituted into the YAML text rather than the parsed tree, because a
   // placeholder has to be able to stand where a number does.
-  const vars = useSyncExternalStore(subscribePageVars, pageVars, pageVars);
+  const subscribeVars = useCallback((fn: () => void) => subscribePageVars(fn, scope), [scope]);
+  const readVars = useCallback(() => pageVars(scope), [scope]);
+  const vars = useSyncExternalStore(subscribeVars, readVars, readVars);
   const referenced = useMemo(() => referencedVars(source), [source]);
   const bound = useMemo(
     () => Object.fromEntries(referenced.filter((n) => n in vars).map((n) => [n, vars[n]!])),

@@ -1,4 +1,5 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useSyncExternalStore } from "react";
+import { usePageScope } from "@kw/lib/pageScope";
 import {
   coercePageVarValue,
   getPageVar,
@@ -24,13 +25,16 @@ export interface KiwiControlProps {
   attrs: Record<string, string | number | boolean>;
 }
 
-function usePageVars() {
-  return useSyncExternalStore(subscribePageVars, pageVars, pageVars);
+function usePageVars(scope: string) {
+  const subscribe = useCallback((fn: () => void) => subscribePageVars(fn, scope), [scope]);
+  const read = useCallback(() => pageVars(scope), [scope]);
+  return useSyncExternalStore(subscribe, read, read);
 }
 
 export function KiwiControl({ kind, attrs }: KiwiControlProps) {
+  const scope = usePageScope();
   const name = typeof attrs.name === "string" ? attrs.name : "";
-  const vars = usePageVars();
+  const vars = usePageVars(scope);
 
   const declaredDefault =
     attrs.value !== undefined ? attrs.value : attrs.default !== undefined ? attrs.default : undefined;
@@ -38,21 +42,21 @@ export function KiwiControl({ kind, attrs }: KiwiControlProps) {
   useEffect(() => {
     if (!name) return;
     if (declaredDefault !== undefined) {
-      initPageVar(name, declaredDefault);
+      initPageVar(name, declaredDefault, scope);
       return;
     }
     if (kind === "range" || kind === "select") {
       const min = Number(attrs.min ?? 0);
-      initPageVar(name, kind === "range" ? min : coercePageVarValue(firstOption(attrs) ?? ""));
+      initPageVar(name, kind === "range" ? min : coercePageVarValue(firstOption(attrs) ?? ""), scope);
     }
-    if (kind === "toggle") initPageVar(name, false);
-  }, [name, kind, declaredDefault, attrs]);
+    if (kind === "toggle") initPageVar(name, false, scope);
+  }, [name, kind, declaredDefault, attrs, scope]);
 
   if (!name) {
     return <code className="kiwi-control-error">{`{% ${kind} — missing name %}`}</code>;
   }
 
-  const current = vars[name] ?? getPageVar(name);
+  const current = vars[name] ?? getPageVar(name, scope);
 
   if (kind === "value") {
     const digits = Number(attrs.digits ?? NaN);
@@ -78,7 +82,7 @@ export function KiwiControl({ kind, attrs }: KiwiControlProps) {
         type="button"
         className="kiwi-control-toggle"
         aria-pressed={on}
-        onClick={() => setPageVar(name, !on)}
+        onClick={() => setPageVar(name, !on, scope)}
       >
         {on ? String(attrs.on ?? "on") : String(attrs.off ?? "off")}
       </button>
@@ -92,7 +96,7 @@ export function KiwiControl({ kind, attrs }: KiwiControlProps) {
         className="kiwi-control-select"
         aria-label={name}
         value={String(current ?? options[0] ?? "")}
-        onChange={(e) => setPageVar(name, coercePageVarValue(e.target.value))}
+        onChange={(e) => setPageVar(name, coercePageVarValue(e.target.value), scope)}
       >
         {options.map((o) => (
           <option key={o} value={o}>
@@ -117,7 +121,7 @@ export function KiwiControl({ kind, attrs }: KiwiControlProps) {
         step={step}
         value={value}
         aria-label={name}
-        onChange={(e) => setPageVar(name, Number(e.target.value))}
+        onChange={(e) => setPageVar(name, Number(e.target.value), scope)}
         style={{
           ["--kw-range-progress" as string]: `${max === min ? 0 : ((value - min) / (max - min)) * 100}%`,
         }}

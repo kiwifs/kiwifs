@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import GithubSlugger from "github-slugger";
 import { cn } from "@kw/lib/cn";
+import { DEFAULT_PAGE_SCOPE, usePageScope } from "@kw/lib/pageScope";
 import { Button } from "@kw/components/ui/button";
 import { useQuizSummary } from "./KiwiQuiz";
 
@@ -39,9 +40,13 @@ function parseHeadings(md: string): Heading[] {
 type Props = {
   markdown: string;
   containerRef: React.RefObject<HTMLElement | null>;
+  /** Update the page URL hash when clicking a heading. Defaults to true on the primary pane only. */
+  updateHash?: boolean;
 };
 
-export function KiwiToC({ markdown, containerRef }: Props) {
+export function KiwiToC({ markdown, containerRef, updateHash }: Props) {
+  const scope = usePageScope();
+  const shouldUpdateHash = updateHash ?? scope === DEFAULT_PAGE_SCOPE;
   const headings = useMemo(() => parseHeadings(markdown), [markdown]);
   const [active, setActive] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
@@ -118,11 +123,14 @@ export function KiwiToC({ markdown, containerRef }: Props) {
                 onClick={(e) => {
                   e.preventDefault();
                   // Split view can show two pages with the same heading ids.
-                  const el = containerRef.current?.querySelector<HTMLElement>(`#${CSS.escape(h.id)}`)
-                    ?? document.getElementById(h.id);
+                  const el = containerRef.current
+                    ? containerRef.current.querySelector<HTMLElement>(`#${CSS.escape(h.id)}`)
+                    : document.getElementById(h.id);
                   if (el) {
                     el.scrollIntoView({ behavior: "smooth", block: "start" });
-                    history.replaceState(null, "", `#${h.id}`);
+                    if (shouldUpdateHash) {
+                      history.replaceState(null, "", `#${h.id}`);
+                    }
                   }
                 }}
                 className={cn(

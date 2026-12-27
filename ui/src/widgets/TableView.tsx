@@ -1,6 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { alpha } from "./colors";
 import { getPageData, pageDataVersion, subscribePageData } from "@kw/lib/pageData";
+import { usePageScope } from "@kw/lib/pageScope";
 import { toSet, type Many } from "./sets";
 import { WidgetText } from "./WidgetText";
 import { objectsOf, shortText, summarizeTable } from "./widgetA11y";
@@ -234,10 +235,13 @@ export function TableView({
   ariaLabel,
 }: TableViewProps) {
   const bus = useInspect();
+  const scope = usePageScope();
+  const subscribeData = useCallback((fn: () => void) => subscribePageData(fn, scope), [scope]);
+  const readDataVersion = useCallback(() => pageDataVersion(scope), [scope]);
   // Re-read on every registration so a data block that mounts after this
   // fence still fills it.
-  useSyncExternalStore(subscribePageData, pageDataVersion, pageDataVersion);
-  const linked_ = fromData ? getPageData(fromData) : undefined;
+  useSyncExternalStore(subscribeData, readDataVersion, readDataVersion);
+  const linked_ = fromData ? getPageData(fromData, scope) : undefined;
   const rows = objectsOf<Row>(rowsIn ?? linked_?.records ?? []);
   // Inferred columns keep first-seen key order, so a dataset reads in the
   // order it was written rather than alphabetically.
