@@ -350,3 +350,24 @@ func itoa(i int) string {
 	}
 	return string(b)
 }
+
+func TestGowerHugeWeightsDoNotOverflow(t *testing.T) {
+	fields := []Field{
+		{Name: "a", Kind: Categorical, Weight: math.MaxFloat64},
+		{Name: "b", Kind: Categorical, Weight: math.MaxFloat64},
+	}
+	ranges := ComputeRanges(fields, nil)
+	base := map[string]any{"a": "x", "b": "y"}
+	for _, tc := range []struct {
+		name  string
+		other map[string]any
+		want  float64
+	}{
+		{"identical", map[string]any{"a": "x", "b": "y"}, 0},
+		{"one differs", map[string]any{"a": "x", "b": "z"}, 0.5},
+		{"all differ", map[string]any{"a": "p", "b": "q"}, 1},
+	} {
+		got, _, _ := Distance(fields, ranges, base, tc.other)
+		assertClose(t, got, tc.want, tc.name)
+	}
+}
