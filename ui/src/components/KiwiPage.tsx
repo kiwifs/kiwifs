@@ -39,7 +39,7 @@ import {
 } from "@kw/lib/bookOrder";
 import { stripObsidianComments } from "@kw/lib/remarkPlugins";
 import { kiwiRehypePlugins, kiwiRemarkPlugins, useKiwiMarkdownComponents } from "@kw/lib/markdownPipeline";
-import { enterPageScope, leavePageScope } from "@kw/lib/pageScope";
+import { DEFAULT_PAGE_SCOPE, enterPageScope, leavePageScope, PageScopeContext } from "@kw/lib/pageScope";
 
 const pageRehypePlugins = kiwiRehypePlugins();
 const notesRehypePlugins = kiwiRehypePlugins({ autolinkHeadings: false });
@@ -78,6 +78,9 @@ type Props = {
 
   /** Custom className for the outermost wrapper. */
   className?: string;
+
+  /** Widget state scope key (primary pane vs split pane). */
+  scope?: string;
 };
 
 type FrontmatterProperty = {
@@ -203,7 +206,7 @@ function stripDuplicateTitle(body: string, meta: Record<string, unknown>): strin
   return body;
 }
 
-export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, onEdit, onHistory, onRevealInTree, onToggleStar, isStarred, onTogglePin, isPinned, onDeleted, onDuplicated, onMoved, onTagClick, refreshKey, onPublishedChanged, onWikiLinkClick, onHeadingVisible: _onHeadingVisible, className }: Props) {
+export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, onEdit, onHistory, onRevealInTree, onToggleStar, isStarred, onTogglePin, isPinned, onDeleted, onDuplicated, onMoved, onTagClick, refreshKey, onPublishedChanged, onWikiLinkClick, onHeadingVisible: _onHeadingVisible, className, scope = DEFAULT_PAGE_SCOPE }: Props) {
   const isHeadless = contentProp != null;
   const nav = onNavigate ?? (() => {});
   const features = useUIConfigStore((s) => s.features);
@@ -234,9 +237,9 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
   // joined a clock yet. Headless hosts own their content's lifecycle.
   useLayoutEffect(() => {
     if (isHeadless) return;
-    enterPageScope(scopePane, path);
-    return () => leavePageScope(scopePane);
-  }, [path, isHeadless, scopePane]);
+    enterPageScope(scopePane, path, scope);
+    return () => leavePageScope(scopePane, scope);
+  }, [path, isHeadless, scopePane, scope]);
 
   // In headless mode, sync content from prop
   useEffect(() => {
@@ -476,6 +479,7 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
   }
 
   return (
+    <PageScopeContext.Provider value={scope}>
     <div className={"flex flex-col h-full" + (className ? " " + className : "")}>
       {/* ── Sticky breadcrumb bar (hidden in headless mode without a path) ── */}
       {!isHeadless && <StickyBreadcrumb path={path} onNavigate={nav} />}
@@ -724,6 +728,7 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
         </div>
       </div>
     </div>
+    </PageScopeContext.Provider>
   );
 }
 
