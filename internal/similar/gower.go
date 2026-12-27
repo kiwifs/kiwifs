@@ -114,6 +114,13 @@ func Distance(fields []Field, ranges map[string]Range, a, b map[string]any) (dis
 	var sum, weightSum float64
 	contribs = make([]Contribution, 0, len(fields))
 
+	// Summing raw weights near MaxFloat64 overflows to Inf, and Inf/Inf is
+	// NaN. Scaling by the largest weight leaves the weighted mean unchanged.
+	maxWeight := 0.0
+	for _, f := range fields {
+		maxWeight = math.Max(maxWeight, f.EffectiveWeight())
+	}
+
 	for _, f := range fields {
 		av, aok := a[f.Name]
 		bv, bok := b[f.Name]
@@ -163,8 +170,8 @@ func Distance(fields []Field, ranges map[string]Range, a, b map[string]any) (dis
 		d = clamp01(d)
 		c.Distance = d
 		contribs = append(contribs, c)
-		sum += w * d
-		weightSum += w
+		sum += w / maxWeight * d
+		weightSum += w / maxWeight
 		comparable++
 	}
 
@@ -306,11 +313,11 @@ func canonicalString(v any) string {
 }
 
 func clamp01(f float64) float64 {
-	if math.IsNaN(f) || f < 0 {
-		return 0
-	}
-	if f > 1 {
+	if math.IsNaN(f) || f > 1 {
 		return 1
+	}
+	if f < 0 {
+		return 0
 	}
 	return f
 }
