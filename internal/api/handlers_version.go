@@ -5,10 +5,21 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/kiwifs/kiwifs/internal/storage"
 	"github.com/kiwifs/kiwifs/internal/tracing"
 	"github.com/kiwifs/kiwifs/internal/versioning"
 	"github.com/labstack/echo/v4"
 )
+
+// guardHistoryPath applies the internal-path check storage enforces on the
+// working tree to the version endpoints, which read git history directly:
+// .kiwi/config.toml is committed, so its past contents hold secrets too.
+func (h *Handlers) guardHistoryPath(path string) error {
+	if _, err := storage.GuardPath(h.root, path); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
+	return nil
+}
 
 type versionsResponse struct {
 	Path     string               `json:"path"`
@@ -29,6 +40,9 @@ type versionsResponse struct {
 func (h *Handlers) Versions(c echo.Context) error {
 	path, err := requirePath(c)
 	if err != nil {
+		return err
+	}
+	if err := h.guardHistoryPath(path); err != nil {
 		return err
 	}
 	versions, err := h.versioner.Log(c.Request().Context(), path)
@@ -59,6 +73,9 @@ func (h *Handlers) Version(c echo.Context) error {
 	hash := c.QueryParam("version")
 	if path == "" || hash == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "path and version are required")
+	}
+	if err := h.guardHistoryPath(path); err != nil {
+		return err
 	}
 	content, err := h.versioner.Show(c.Request().Context(), path, hash)
 	if err != nil {
@@ -96,6 +113,9 @@ func (h *Handlers) Diff(c echo.Context) error {
 	if granularity != "line" && granularity != "word" {
 		return echo.NewHTTPError(http.StatusBadRequest, "granularity must be line or word")
 	}
+	if err := h.guardHistoryPath(path); err != nil {
+		return err
+	}
 
 	var (
 		diff string
@@ -115,6 +135,9 @@ func (h *Handlers) Diff(c echo.Context) error {
 	if err != nil {
 		if errors.Is(err, versioning.ErrWordDiffUnsupported) {
 			return echo.NewHTTPError(http.StatusNotImplemented, err.Error())
+		}
+		if errors.Is(err, versioning.ErrInvalidRef) {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 		}
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -141,6 +164,9 @@ type blameResponse struct {
 func (h *Handlers) Blame(c echo.Context) error {
 	path, err := requirePath(c)
 	if err != nil {
+		return err
+	}
+	if err := h.guardHistoryPath(path); err != nil {
 		return err
 	}
 	lines, err := h.versioner.Blame(c.Request().Context(), path)

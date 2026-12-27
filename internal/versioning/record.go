@@ -40,6 +40,19 @@ func ValidRev(rev string) bool {
 	return revRe.MatchString(rev)
 }
 
+var refRe = regexp.MustCompile(`^[0-9A-Za-z][0-9A-Za-z._~^/-]{0,255}$`)
+
+// ErrInvalidRef is returned for a version id that could be read as a git
+// option, a rev:path pair, or a path outside a copy-on-write version dir.
+var ErrInvalidRef = errors.New("invalid version")
+
+// ValidRef reports whether ref is a version id that is safe to pass to git
+// or to join into a path: a commit id, branch or HEAD~n, but nothing that
+// starts with '-', holds a ':' or climbs with "..".
+func ValidRef(ref string) bool {
+	return refRe.MatchString(ref) && !strings.Contains(ref, "..")
+}
+
 // AsRecorder returns the Recorder behind v, looking through AsyncGit.
 func AsRecorder(v Versioner) (Recorder, bool) {
 	switch x := v.(type) {

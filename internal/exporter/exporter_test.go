@@ -3,13 +3,18 @@ package exporter
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
+	"io"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/kiwifs/kiwifs/internal/search"
 	"github.com/kiwifs/kiwifs/internal/storage"
 	"github.com/kiwifs/kiwifs/internal/vectorstore"
+	"github.com/parquet-go/parquet-go"
 )
 
 type fakeVecProvider struct {
@@ -501,5 +506,300 @@ func TestExportSchemaWriter(t *testing.T) {
 	}
 	if int(schema["record_count"].(float64)) != 1 {
 		t.Fatalf("schema record_count=%v, want 1", schema["record_count"])
+	}
+}
+
+type failAfterWriter struct {
+	remaining int
+	err       error
+}
+
+func (w *failAfterWriter) Write(p []byte) (int, error) {
+	if w.remaining <= 0 {
+		return 0, w.err
+	}
+	if len(p) > w.remaining {
+		n := w.remaining
+		w.remaining = 0
+		return n, w.err
+	}
+	w.remaining -= len(p)
+	return len(p), nil
+}
+
+type countingStore struct {
+	storage.Storage
+	reads int
+	lists int
+}
+
+func (c *countingStore) Read(ctx context.Context, path string) ([]byte, error) {
+	c.reads++
+	return c.Storage.Read(ctx, path)
+}
+
+func (c *countingStore) List(ctx context.Context, path string) ([]storage.Entry, error) {
+	c.lists++
+	return c.Storage.List(ctx, path)
+}
+
+func TestExportCSVAutoDetectUnionAcrossFiles(t *testing.T) {
+	store := testStore(t)
+	// First file alphabetically has no frontmatter at all.
+	writeFile(t, store, "items/01-plain.md", "# Plain\nNo frontmatter here.\n")
+	writeFile(t, store, "items/02-alpha.md", `---
+title: Alpha
+status: active
+_internal: hidden
+---
+# Alpha
+`)
+	writeFile(t, store, "items/03-beta.md", `---
+title: Beta
+owner: alice
+tags:
+  - go
+  - docs
+---
+# Beta
+`)
+
+	var buf bytes.Buffer
+	ctx := context.Background()
+	searcher := search.NewGrep(store.(*storage.Local).AbsPath("/"))
+
+	count, err := Export(ctx, store, searcher, nil, Options{
+		Format: "csv",
+		Output: &buf,
+	})
+	if err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	if count != 3 {
+		t.Fatalf("count=%d, want 3", count)
+	}
+
+	records, err := csv.NewReader(&buf).ReadAll()
+	if err != nil {
+		t.Fatalf("parse csv: %v", err)
+	}
+	wantHeader := []string{"path", "owner", "status", "tags", "title"}
+	if len(records) != 4 {
+		t.Fatalf("csv rows=%d, want 4 (header + 3 rows): %v", len(records), records)
+	}
+	if !reflect.DeepEqual(records[0], wantHeader) {
+		t.Fatalf("header=%v, want %v", records[0], wantHeader)
+	}
+
+	byPath := make(map[string][]string, 3)
+	for _, row := range records[1:] {
+		byPath[row[0]] = row
+	}
+	if got := byPath["items/01-plain.md"]; !reflect.DeepEqual(got, []string{"items/01-plain.md", "", "", "", ""}) {
+		t.Fatalf("plain row=%v", got)
+	}
+	if got := byPath["items/02-alpha.md"]; !reflect.DeepEqual(got, []string{"items/02-alpha.md", "", "active", "", "Alpha"}) {
+		t.Fatalf("alpha row=%v", got)
+	}
+	if got := byPath["items/03-beta.md"]; !reflect.DeepEqual(got, []string{"items/03-beta.md", "alice", "", "go, docs", "Beta"}) {
+		t.Fatalf("beta row=%v", got)
+	}
+}
+
+func TestExportPathPrefixBoundaryAndLeadingSlash(t *testing.T) {
+	store := testStore(t)
+	writeFile(t, store, "students/alice.md", "---\nname: Alice\n---\n# Alice\n")
+	writeFile(t, store, "students-archive/bob.md", "---\nname: Bob\n---\n# Bob\n")
+
+	ctx := context.Background()
+	searcher := search.NewGrep(store.(*storage.Local).AbsPath("/"))
+
+	for _, format := range []string{"jsonl", "csv", "parquet"} {
+		for _, prefix := range []string{"students", "/students", "/students/"} {
+			var buf bytes.Buffer
+			count, err := Export(ctx, store, searcher, nil, Options{
+				Format:     format,
+				PathPrefix: prefix,
+				Output:     &buf,
+			})
+			if err != nil {
+				t.Fatalf("format=%s prefix=%q: %v", format, prefix, err)
+			}
+			if count != 1 {
+				t.Fatalf("format=%s prefix=%q: count=%d, want 1", format, prefix, count)
+			}
+			if format == "parquet" {
+				r := parquet.NewGenericReader[ParquetRecord](bytes.NewReader(buf.Bytes()))
+				rows := make([]ParquetRecord, 2)
+				n, rerr := r.Read(rows)
+				if rerr != nil && !errors.Is(rerr, io.EOF) {
+					t.Fatalf("read parquet: %v", rerr)
+				}
+				_ = r.Close()
+				if n != 1 || rows[0].Path != "students/alice.md" {
+					t.Fatalf("parquet rows=%+v (n=%d), want only students/alice.md", rows[:n], n)
+				}
+			} else if strings.Contains(buf.String(), "students-archive") || !strings.Contains(buf.String(), "students/alice.md") {
+				t.Fatalf("format=%s prefix=%q unexpected output:\n%s", format, prefix, buf.String())
+			}
+		}
+	}
+}
+
+func TestExportUnsupportedFormatReturnsError(t *testing.T) {
+	store := testStore(t)
+	writeFile(t, store, "notes/a.md", "---\ntitle: A\n---\n# A\n")
+
+	ctx := context.Background()
+	searcher := search.NewGrep(store.(*storage.Local).AbsPath("/"))
+
+	for _, format := range []string{"", "yaml", "xml"} {
+		var buf bytes.Buffer
+		count, err := Export(ctx, store, searcher, nil, Options{
+			Format: format,
+			Output: &buf,
+		})
+		if err == nil {
+			t.Fatalf("format=%q: expected error, got nil (count=%d)", format, count)
+		}
+		if count != 0 {
+			t.Fatalf("format=%q: count=%d, want 0", format, count)
+		}
+	}
+}
+
+func TestExportPropagatesWriteAndSchemaErrors(t *testing.T) {
+	store := testStore(t)
+	writeFile(t, store, "notes/a.md", "---\ntitle: A\n---\n# A\n")
+
+	ctx := context.Background()
+	searcher := search.NewGrep(store.(*storage.Local).AbsPath("/"))
+	writeErr := errors.New("disk full")
+
+	t.Run("jsonl output error", func(t *testing.T) {
+		_, err := Export(ctx, store, searcher, nil, Options{
+			Format: "jsonl",
+			Output: &failAfterWriter{remaining: 0, err: writeErr},
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("err=%v, want %v", err, writeErr)
+		}
+	})
+
+	t.Run("csv explicit columns flush error", func(t *testing.T) {
+		_, err := Export(ctx, store, searcher, nil, Options{
+			Format:  "csv",
+			Columns: []string{"title"},
+			Output:  &failAfterWriter{remaining: 0, err: writeErr},
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("err=%v, want %v", err, writeErr)
+		}
+	})
+
+	t.Run("csv auto-detect flush error", func(t *testing.T) {
+		_, err := Export(ctx, store, searcher, nil, Options{
+			Format: "csv",
+			Output: &failAfterWriter{remaining: 0, err: writeErr},
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("err=%v, want %v", err, writeErr)
+		}
+	})
+
+	t.Run("schema writer error", func(t *testing.T) {
+		var out bytes.Buffer
+		_, err := Export(ctx, store, searcher, nil, Options{
+			Format:            "jsonl",
+			IncludeEmbeddings: true,
+			Output:            &out,
+			SchemaWriter:      &failAfterWriter{remaining: 0, err: writeErr},
+		})
+		if !errors.Is(err, writeErr) {
+			t.Fatalf("err=%v, want %v", err, writeErr)
+		}
+	})
+}
+
+func TestExportLimitStopsWalkingEarly(t *testing.T) {
+	base := testStore(t)
+	writeFile(t, base, "01/a.md", "---\nname: a\n---\n# a\n")
+	writeFile(t, base, "01/b.md", "---\nname: b\n---\n# b\n")
+	writeFile(t, base, "02/c.md", "---\nname: c\n---\n# c\n")
+	writeFile(t, base, "03/d.md", "---\nname: d\n---\n# d\n")
+	writeFile(t, base, "04/e.md", "---\nname: e\n---\n# e\n")
+
+	ctx := context.Background()
+	searcher := search.NewGrep(base.(*storage.Local).AbsPath("/"))
+
+	for _, format := range []string{"jsonl", "csv", "parquet"} {
+		cs := &countingStore{Storage: base}
+		var buf bytes.Buffer
+		count, err := Export(ctx, cs, searcher, nil, Options{
+			Format: format,
+			Output: &buf,
+			Limit:  2,
+		})
+		if err != nil {
+			t.Fatalf("format=%s: %v", format, err)
+		}
+		if count != 2 {
+			t.Fatalf("format=%s: count=%d, want 2", format, count)
+		}
+		if cs.reads != 2 {
+			t.Fatalf("format=%s: reads=%d, want 2 (walk should stop at limit)", format, cs.reads)
+		}
+		// Root "/" + "01" = 2 List calls; directories "02", "03", "04" should not be listed.
+		if cs.lists > 2 {
+			t.Fatalf("format=%s: lists=%d, want <= 2 (walk should not descend past limit)", format, cs.lists)
+		}
+	}
+}
+
+func TestExportParquetRoundTrip(t *testing.T) {
+	store := testStore(t)
+	writeFile(t, store, "docs/one.md", `---
+status: published
+tags:
+  - go
+  - parquet
+---
+# Heading One
+Body with [[two]] link.
+`)
+
+	var buf bytes.Buffer
+	ctx := context.Background()
+	searcher := search.NewGrep(store.(*storage.Local).AbsPath("/"))
+
+	count, err := Export(ctx, store, searcher, nil, Options{
+		Format:         "parquet",
+		IncludeContent: true,
+		IncludeLinks:   true,
+		Output:         &buf,
+	})
+	if err != nil {
+		t.Fatalf("export parquet: %v", err)
+	}
+	if count != 1 {
+		t.Fatalf("count=%d, want 1", count)
+	}
+
+	reader := parquet.NewGenericReader[ParquetRecord](bytes.NewReader(buf.Bytes()))
+	defer reader.Close()
+	rows := make([]ParquetRecord, 2)
+	n, err := reader.Read(rows)
+	if err != nil && !errors.Is(err, io.EOF) {
+		t.Fatalf("read parquet: %v", err)
+	}
+	if n != 1 {
+		t.Fatalf("rows=%d, want 1", n)
+	}
+	rec := rows[0]
+	if rec.Path != "docs/one.md" || rec.Status != "published" || rec.HeadingCount != 1 || rec.LinkCount != 1 {
+		t.Fatalf("unexpected parquet record: %+v", rec)
+	}
+	if !strings.Contains(rec.Content, "Heading One") || rec.LinksOut == "" || rec.LinksIn != "" {
+		t.Fatalf("unexpected parquet content/links: content=%q linksOut=%q linksIn=%q", rec.Content, rec.LinksOut, rec.LinksIn)
 	}
 }

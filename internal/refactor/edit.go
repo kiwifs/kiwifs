@@ -650,47 +650,67 @@ func renameInlineTag(content []byte, from, to string) ([]byte, int) {
 // frontmatter, a fenced block or an inline code span. A match that touches
 // code is skipped whole.
 func replaceOutsideCode(content []byte, r Replace) ([]byte, int, error) {
-	masked := maskCode(content)
-	inCode := func(from, to int) bool {
-		for i := from; i < to; i++ {
-			if masked[i] != content[i] {
-				return true
-			}
-		}
-		return false
-	}
+	_, covered := maskCodeWithMap(content)
 	var edits []splice
 	if r.Regex {
 		re, err := regexp.Compile(r.Find)
 		if err != nil {
 			return nil, 0, err
 		}
-		for _, m := range re.FindAllSubmatchIndex(masked, -1) {
-			if m[0] == m[1] || inCode(m[0], m[1]) {
+		// Replace covered bytes with NUL rather than space so whitespace
+		// patterns do not match inside or bleed across code spans, while
+		// keeping a closing delimiter's newline immediately before body text
+		// so (?m)^ still matches the first body line.
+		searchBuf := make([]byte, len(content))
+		for i, b := range content {
+			if covered[i] {
+				if b == '\n' && i+1 < len(content) && !covered[i+1] {
+					searchBuf[i] = '\n'
+				}
+				continue
+			}
+			searchBuf[i] = b
+		}
+		for _, m := range re.FindAllSubmatchIndex(searchBuf, -1) {
+			if m[0] == m[1] || firstCovered(covered, m[0], m[1]) >= 0 {
 				continue
 			}
 			text := re.Expand(nil, []byte(r.With), content, m)
 			edits = append(edits, splice{start: m[0], end: m[1], text: string(text)})
 		}
 	} else {
-		s := string(masked)
-		for i := 0; ; {
+		s := string(content)
+		for i := 0; i < len(s); {
 			j := strings.Index(s[i:], r.Find)
 			if j < 0 {
 				break
 			}
 			at := i + j
-			i = at + len(r.Find)
-			if inCode(at, i) {
+			end := at + len(r.Find)
+			if bad := firstCovered(covered, at, end); bad >= 0 {
+				i = bad + 1
+				for i < len(covered) && covered[i] {
+					i++
+				}
 				continue
 			}
-			edits = append(edits, splice{start: at, end: i, text: r.With})
+			edits = append(edits, splice{start: at, end: end, text: r.With})
+			i = end
 		}
 	}
 	if len(edits) == 0 {
 		return content, 0, nil
 	}
 	return applySplices(content, edits), len(edits), nil
+}
+
+func firstCovered(covered []bool, from, to int) int {
+	for i := from; i < to; i++ {
+		if covered[i] {
+			return i
+		}
+	}
+	return -1
 }
 
 func asciiLower(s string) string {

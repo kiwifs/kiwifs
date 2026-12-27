@@ -76,11 +76,36 @@ func TestCanvas_ListMultiple(t *testing.T) {
 
 func TestCanvas_WriteRejectsInvalidJSON(t *testing.T) {
 	s := buildTestServer(t)
-	req := httptest.NewRequest(http.MethodPut, "/api/kiwi/canvas?path=x.canvas.json", strings.NewReader(`{"nodes":[]}`))
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"missing edges", `{"nodes":[]}`},
+		{"null nodes", `{"nodes":null,"edges":[]}`},
+		{"null edges", `{"nodes":[],"edges":null}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPut, "/api/kiwi/canvas?path=x.canvas.json", strings.NewReader(tc.body))
+			rec := httptest.NewRecorder()
+			s.echo.ServeHTTP(rec, req)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("PUT invalid canvas (%s): got %d, want 400", tc.name, rec.Code)
+			}
+		})
+	}
+}
+
+func TestCanvas_PatchRejectsNullUpdatePayload(t *testing.T) {
+	s := buildTestServer(t)
+	mustPutCanvas(t, s, "null-patch.canvas.json", specCanvasJSON)
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/kiwi/canvas?path=null-patch.canvas.json", strings.NewReader(`{"operations":[{"op":"update_node","id":"n1","node":null}]}`))
+	req.Header.Set("Content-Type", "application/json")
 	rec := httptest.NewRecorder()
 	s.echo.ServeHTTP(rec, req)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("PUT invalid canvas: got %d, want 400", rec.Code)
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("PATCH null update_node: got %d, want 422 (%s)", rec.Code, rec.Body.String())
 	}
 }
 

@@ -17,8 +17,11 @@ export function stateOf(doc: string, extensions: Extension[] = []): EditorState 
     selection: EditorSelection.cursor(caret >= 0 ? caret : text.length),
     extensions: [markdownEditorExtensions(), ...extensions],
   });
-  ensureSyntaxTree(state, state.doc.length, 5000);
-  return state;
+  const tree = ensureSyntaxTree(state, state.doc.length, 5000);
+  if (!tree) throw new Error(`Markdown parser timed out on a ${state.doc.length}-character fixture`);
+  // ensureSyntaxTree advances the parser, but syntaxTree(state) still reads
+  // the snapshot from state creation until a transaction publishes the tree.
+  return state.update({}).state;
 }
 
 export type Found = { text: string; from: number; to: number; spec: Decoration["spec"] };

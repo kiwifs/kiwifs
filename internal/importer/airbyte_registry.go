@@ -1,6 +1,9 @@
 package importer
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // AirbyteRegistry maps source type names to their Airbyte Docker image.
 // Phase 1: only sources we actively route through Airbyte.
@@ -78,6 +81,16 @@ func LookupAirbyteImage(sourceType string) string {
 		return sourceType
 	}
 	return ""
+}
+
+var officialAirbyteImageRe = regexp.MustCompile(`^airbyte/source-[a-z0-9][a-z0-9-]*(:[A-Za-z0-9][A-Za-z0-9._-]{0,127})?$`)
+
+// IsOfficialAirbyteImage reports whether image is an airbyte/source-*
+// connector from Docker Hub. Remote callers are limited to these: any other
+// image is arbitrary code run by the docker daemon, and a leading "-" would
+// be read by `docker run` as a flag.
+func IsOfficialAirbyteImage(image string) bool {
+	return officialAirbyteImageRe.MatchString(image)
 }
 
 // IsBuiltinSource returns true if the source is handled natively.

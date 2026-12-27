@@ -45,7 +45,8 @@ page) or `purpose="query"` (a search):
 | `kiwi_embed_request_errors_total` | counter | Calls that failed |
 | `kiwi_embed_inputs_total` | counter | Texts sent: page chunks or search queries |
 | `kiwi_embed_input_bytes_total` | counter | Bytes of text sent |
-| `kiwi_embed_input_tokens_total` | counter | Input tokens the provider reported; stays 0 for providers that don't report usage (OpenAI and OpenAI-compatible endpoints do) |
+| `kiwi_embed_input_tokens_total` | counter | Input tokens the provider reported (OpenAI, Ollama, Cohere, Voyage, Bedrock, and Vertex); compare with `kiwi_embed_usage_reported_total` to distinguish unreported usage from zero tokens |
+| `kiwi_embed_usage_reported_total` | counter | Embedding calls for which the provider reported token usage |
 | `kiwi_embed_duration_seconds` | histogram | Time per call |
 
 Every write re-embeds the whole page and a reindex re-embeds every page, so
@@ -70,6 +71,36 @@ GET    /api/kiwi/toc?path=                 → heading outline
 GET    /api/kiwi/backlinks?path=           → pages that link to this page
 GET    /api/kiwi/context                   → schema + playbook + index in one call
 GET    /api/kiwi/changes?since=&limit=     → git-based change feed
+```
+
+### Write validation (422)
+
+Markdown writes are linted by default. `PUT /api/kiwi/file`, `POST /api/kiwi/bulk`,
+append and frontmatter patches first auto-format the content, then refuse it
+with `422 Unprocessable Entity` if any **error-severity** lint issue remains:
+frontmatter YAML that doesn't parse, an unclosed code fence, a malformed table,
+an invalid Mermaid or quiz block, or a widget fence that fails its schema.
+Nothing is written when this happens.
+
+```
+HTTP/1.1 422 Unprocessable Entity
+{"error":"validation failed: frontmatter-yaml-invalid (line 2): YAML parse error in frontmatter at key \"title\": yaml: found character that cannot start any token"}
+```
+
+The line is a line of the whole file. A frequent cause is an unquoted value
+that starts with a YAML indicator (`` ` ``, `*`, `@`, `[`, `{`) or contains `: `,
+so quote such values (``title: "`cmd` output"``).
+
+To see every issue before writing, send the same bytes to
+`POST /api/kiwi/lint` with `{"content":"..."}` (or `{"path":"..."}` for a file
+already on disk). Warnings never block a write.
+
+To turn the gate off, set this in `.kiwi/config.toml`:
+
+```toml
+[lint]
+reject_errors = false   # accept writes with lint errors (default: true)
+auto_format = true      # normalize markdown on write (default: true)
 ```
 
 ---
@@ -458,6 +489,16 @@ POST   /api/kiwi/import                    → bulk import from data source
 GET    /api/kiwi/export                    → export to JSONL/CSV stream
 POST   /api/kiwi/assets                    → upload binary asset (images, PDFs)
 ```
+
+File-based sources (`file`, `path`, `db`) given to `/import`, `/import/preview`,
+`/import/infer-fields`, `/ingest` and the served MCP import tools must resolve
+inside the knowledge base and not under a dot-directory such as `.kiwi`.
+Relative paths are taken from the root. Upload files from elsewhere with
+`POST /api/kiwi/import/upload`, or use `kiwifs import` on the server.
+
+`POST /api/kiwi/clip` and Croissant imports by `url` only fetch public
+addresses: loopback, private, link-local (including cloud metadata) and other
+internal ranges are refused, on every redirect too.
 
 ---
 

@@ -7,25 +7,30 @@ import (
 	"strings"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"github.com/go-sql-driver/mysql"
 )
 
 // MySQLSource implements Source for MySQL databases.
 type MySQLSource struct {
-	db        *sql.DB
-	table     string
-	query     string
-	columns   []string
-	pk        string
-	boolCols  map[string]bool
+	db       *sql.DB
+	table    string
+	query    string
+	columns  []string
+	pk       string
+	boolCols map[string]bool
 }
 
 // NewMySQL creates a MySQL source. DSN format: user:pass@tcp(host:3306)/dbname
 func NewMySQL(dsn, table, query string, columns []string) (*MySQLSource, error) {
-	db, err := sql.Open("mysql", dsn)
+	cfg, err := safeMySQLConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	connector, err := mysql.NewConnector(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open mysql: %w", err)
 	}
+	db := sql.OpenDB(connector)
 	if err := db.Ping(); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("ping mysql: %w", err)
@@ -36,6 +41,23 @@ func NewMySQL(dsn, table, query string, columns []string) (*MySQLSource, error) 
 		src.boolCols = src.detectBoolColumns(context.Background())
 	}
 	return src, nil
+}
+
+// safeMySQLConfig parses a caller-supplied DSN and switches off the driver
+// options that let the server it points at act against this host. The DSN
+// comes from API callers and saved connections, so the server may be
+// hostile: with allowAllFiles a LOCAL INFILE reply reads any file KiwiFS
+// can open and sends it to that server.
+func safeMySQLConfig(dsn string) (*mysql.Config, error) {
+	cfg, err := mysql.ParseDSN(dsn)
+	if err != nil {
+		return nil, fmt.Errorf("invalid mysql dsn: %w", err)
+	}
+	cfg.AllowAllFiles = false
+	cfg.AllowCleartextPasswords = false
+	cfg.AllowOldPasswords = false
+	cfg.MultiStatements = false
+	return cfg, nil
 }
 
 func (s *MySQLSource) Name() string { return s.table }

@@ -23,13 +23,14 @@ var embedPurposes = []string{purposeDocument, purposeQuery}
 var embedDurationBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30}
 
 type embedCounters struct {
-	requests    int64
-	errors      int64
-	inputs      int64
-	inputBytes  int64
-	inputTokens int64
-	seconds     float64
-	buckets     []int64
+	requests      int64
+	errors        int64
+	inputs        int64
+	inputBytes    int64
+	inputTokens   int64
+	usageReported int64
+	seconds       float64
+	buckets       []int64
 }
 
 // The counters are process-wide: every space runs its own Service, and
@@ -62,7 +63,7 @@ func recordEmbed(purpose string, texts []string, usage *embed.Usage, took time.D
 	for _, t := range texts {
 		size += int64(len(t))
 	}
-	tokens, _ := usage.InputTokens()
+	tokens, reported := usage.InputTokens()
 	secs := took.Seconds()
 
 	embedMetrics.Lock()
@@ -74,7 +75,10 @@ func recordEmbed(purpose string, texts []string, usage *embed.Usage, took time.D
 	}
 	c.inputs += int64(len(texts))
 	c.inputBytes += size
-	c.inputTokens += tokens
+	if reported {
+		c.usageReported++
+		c.inputTokens += tokens
+	}
 	c.seconds += secs
 	for i, le := range embedDurationBuckets {
 		if secs <= le {
@@ -111,8 +115,11 @@ func WriteEmbedMetrics(w io.Writer) {
 		"Bytes of text sent for embedding.",
 		func(c *embedCounters) int64 { return c.inputBytes })
 	counter("kiwi_embed_input_tokens_total",
-		"Input tokens the embedding provider reported. Stays 0 for providers that do not report usage.",
+		"Input tokens the embedding provider reported. Compare with kiwi_embed_usage_reported_total to distinguish unreported usage from zero tokens.",
 		func(c *embedCounters) int64 { return c.inputTokens })
+	counter("kiwi_embed_usage_reported_total",
+		"Embedding calls for which the provider reported token usage.",
+		func(c *embedCounters) int64 { return c.usageReported })
 
 	const hist = "kiwi_embed_duration_seconds"
 	fmt.Fprintf(w, "# HELP %s Time spent in embedding calls.\n# TYPE %s histogram\n", hist, hist)

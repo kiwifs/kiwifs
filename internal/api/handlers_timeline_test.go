@@ -17,9 +17,8 @@ func TestParseGitLog(t *testing.T) {
 	}{
 		{
 			name: "basic write events",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Add new page
-A	pages/new.md
-M	pages/existing.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fAdd new page\n" +
+				"A\tpages/new.md\nM\tpages/existing.md",
 			actorFilter:   "",
 			typeFilter:    "",
 			wantCount:     2,
@@ -28,8 +27,8 @@ M	pages/existing.md`,
 		},
 		{
 			name: "delete event",
-			output: `COMMIT:def456|2024-01-15T11:00:00Z|bob|Remove old page
-D	pages/old.md`,
+			output: "COMMIT:def456\x1f2024-01-15T11:00:00Z\x1fbob\x1fRemove old page\n" +
+				"D\tpages/old.md",
 			actorFilter:   "",
 			typeFilter:    "",
 			wantCount:     1,
@@ -38,9 +37,8 @@ D	pages/old.md`,
 		},
 		{
 			name: "filter by type write",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Changes
-A	pages/new.md
-D	pages/old.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fChanges\n" +
+				"A\tpages/new.md\nD\tpages/old.md",
 			actorFilter:   "",
 			typeFilter:    "write",
 			wantCount:     1,
@@ -49,9 +47,8 @@ D	pages/old.md`,
 		},
 		{
 			name: "filter by type delete",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Changes
-A	pages/new.md
-D	pages/old.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fChanges\n" +
+				"A\tpages/new.md\nD\tpages/old.md",
 			actorFilter:   "",
 			typeFilter:    "delete",
 			wantCount:     1,
@@ -60,10 +57,10 @@ D	pages/old.md`,
 		},
 		{
 			name: "filter by actor",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Alice changes
-A	pages/alice.md
-COMMIT:def456|2024-01-15T11:00:00Z|bob|Bob changes
-A	pages/bob.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fAlice changes\n" +
+				"A\tpages/alice.md\n" +
+				"COMMIT:def456\x1f2024-01-15T11:00:00Z\x1fbob\x1fBob changes\n" +
+				"A\tpages/bob.md",
 			actorFilter:   "alice",
 			typeFilter:    "",
 			wantCount:     1,
@@ -72,9 +69,8 @@ A	pages/bob.md`,
 		},
 		{
 			name: "skip .kiwi files",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Config change
-M	.kiwi/config.toml
-M	pages/real.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fConfig change\n" +
+				"M\t.kiwi/config.toml\nM\tpages/real.md",
 			actorFilter:   "",
 			typeFilter:    "",
 			wantCount:     1,
@@ -83,8 +79,8 @@ M	pages/real.md`,
 		},
 		{
 			name: "rename event",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Rename file
-R100	pages/old.md	pages/new.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fRename file\n" +
+				"R100\tpages/old.md\tpages/new.md",
 			actorFilter:   "",
 			typeFilter:    "",
 			wantCount:     1,
@@ -102,10 +98,10 @@ R100	pages/old.md	pages/new.md`,
 		},
 		{
 			name: "multiple commits",
-			output: `COMMIT:abc123|2024-01-15T10:30:00Z|alice|First commit
-A	pages/first.md
-COMMIT:def456|2024-01-15T11:00:00Z|bob|Second commit
-M	pages/second.md`,
+			output: "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fFirst commit\n" +
+				"A\tpages/first.md\n" +
+				"COMMIT:def456\x1f2024-01-15T11:00:00Z\x1fbob\x1fSecond commit\n" +
+				"M\tpages/second.md",
 			actorFilter:   "",
 			typeFilter:    "",
 			wantCount:     2,
@@ -139,8 +135,7 @@ M	pages/second.md`,
 
 // TestParseGitLogTimestamp tests that timestamps are preserved correctly.
 func TestParseGitLogTimestamp(t *testing.T) {
-	output := `COMMIT:abc123|2024-01-15T10:30:00Z|alice|Add page
-A	pages/test.md`
+	output := "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1falice\x1fAdd page\nA\tpages/test.md"
 
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
@@ -160,8 +155,7 @@ A	pages/test.md`
 
 // TestParseGitLogActor tests that actor names are preserved.
 func TestParseGitLogActor(t *testing.T) {
-	output := `COMMIT:abc123|2024-01-15T10:30:00Z|Alice Smith|Add page
-A	pages/test.md`
+	output := "COMMIT:abc123\x1f2024-01-15T10:30:00Z\x1fAlice Smith\x1fAdd page\nA\tpages/test.md"
 
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
@@ -181,7 +175,7 @@ A	pages/test.md`
 // --- Edge case tests ---
 
 func TestParseGitLogPathPrefix(t *testing.T) {
-	output := "COMMIT:abc|2024-01-01T00:00:00Z|alice|msg\nA\tpages/foo.md\nA\tdocs/bar.md"
+	output := "COMMIT:abc\x1f2024-01-01T00:00:00Z\x1falice\x1fmsg\nA\tpages/foo.md\nA\tdocs/bar.md"
 	events, err := parseGitLog(output, "", "", "pages/")
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +189,7 @@ func TestParseGitLogPathPrefix(t *testing.T) {
 }
 
 func TestParseGitLogUnicodeActor(t *testing.T) {
-	output := "COMMIT:abc|2024-01-01T00:00:00Z|日本語ユーザー|日本語メッセージ\nA\tpages/日本語.md"
+	output := "COMMIT:abc\x1f2024-01-01T00:00:00Z\x1f日本語ユーザー\x1f日本語メッセージ\nA\tpages/日本語.md"
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +206,7 @@ func TestParseGitLogUnicodeActor(t *testing.T) {
 }
 
 func TestParseGitLogPipeInSubject(t *testing.T) {
-	output := "COMMIT:abc|2024-01-01T00:00:00Z|alice|fix: handle pipe | in messages\nA\tpages/test.md"
+	output := "COMMIT:abc\x1f2024-01-01T00:00:00Z\x1falice\x1ffix: handle pipe | in messages\nA\tpages/test.md"
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +217,7 @@ func TestParseGitLogPipeInSubject(t *testing.T) {
 }
 
 func TestParseGitLogCopyStatus(t *testing.T) {
-	output := "COMMIT:abc|2024-01-01T00:00:00Z|alice|copy file\nC100\tpages/src.md\tpages/dst.md"
+	output := "COMMIT:abc\x1f2024-01-01T00:00:00Z\x1falice\x1fcopy file\nC100\tpages/src.md\tpages/dst.md"
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
 		t.Fatal(err)
@@ -237,7 +231,7 @@ func TestParseGitLogCopyStatus(t *testing.T) {
 }
 
 func TestParseGitLogMalformedLines(t *testing.T) {
-	output := "COMMIT:abc|2024-01-01T00:00:00Z|alice|msg\nGARBAGE LINE\n\n\tonly-tab\nA\tvalid.md"
+	output := "COMMIT:abc\x1f2024-01-01T00:00:00Z\x1falice\x1fmsg\nGARBAGE LINE\n\n\tonly-tab\nA\tvalid.md"
 	events, err := parseGitLog(output, "", "", "")
 	if err != nil {
 		t.Fatal(err)

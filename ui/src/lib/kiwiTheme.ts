@@ -144,9 +144,26 @@ export function setKiwiThemeScope(selector: string | null): void {
   }
 }
 
+const TOKEN_NAME = /^[a-zA-Z0-9-]{1,64}$/;
+const UNSAFE_TOKEN_VALUE = /[{};<>\\@]|\/\*|url\s*\(|image-set\s*\(|image\s*\(|expression\s*\(/i;
+
+// Tokens arrive from ?theme=, ?theme-url= and postMessage, so a value must
+// stay a single declaration value: no closing the rule to add selectors, and
+// no url() that could load attacker resources or leak page state through
+// attribute selectors.
+export function isSafeToken(name: string, value: unknown): value is string {
+  return (
+    TOKEN_NAME.test(name) &&
+    typeof value === "string" &&
+    value.length <= 512 &&
+    !UNSAFE_TOKEN_VALUE.test(value)
+  );
+}
+
 function tokensToCss(selector: string, tokens: KiwiTokens): string {
+  if (typeof tokens !== "object" || tokens === null) return "";
   const entries = Object.entries(tokens).filter(
-    (e): e is [string, string] => e[1] != null,
+    (e): e is [string, string] => isSafeToken(e[0], e[1]),
   );
   if (entries.length === 0) return "";
   const props = entries.map(([k, v]) => `  --${k}: ${v};`).join("\n");

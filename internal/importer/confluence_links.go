@@ -56,8 +56,11 @@ func registerConfluencePageLinkKeys(index map[string]string, rel, relPath, ext s
 func buildConfluencePageLinkIndex(exportPath string, hierarchy map[string]string) map[string]string {
 	index := make(map[string]string)
 	_ = filepath.Walk(exportPath, func(path string, info os.FileInfo, err error) error {
-		if err != nil || info.IsDir() {
+		if err != nil {
 			return nil
+		}
+		if ok, err := sourceEntry(exportPath, path, info); !ok || info.IsDir() {
+			return err
 		}
 		ext := strings.ToLower(filepath.Ext(path))
 		if ext != ".html" && ext != ".htm" {

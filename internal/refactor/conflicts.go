@@ -184,8 +184,7 @@ func (p *planner) checkDestinations() []string {
 			dirs[d] = true
 		}
 	}
-	for _, from := range froms {
-		to := p.moved[from]
+	checkPathCollisions := func(from, to string) {
 		if dirs[to] {
 			conflict(Conflict{Code: ConflictIsFolder, Path: to, From: from, Detail: "destination is a folder"})
 		}
@@ -195,6 +194,12 @@ func (p *planner) checkDestinations() []string {
 				break
 			}
 		}
+	}
+	for _, from := range froms {
+		checkPathCollisions(from, p.moved[from])
+	}
+	for _, to := range created {
+		checkPathCollisions(p.created[to], to)
 	}
 
 	for from, into := range p.merged {

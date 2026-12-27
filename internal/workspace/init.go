@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -74,8 +75,8 @@ func ListInitTemplates() ([]InitTemplate, error) {
 		if !e.IsDir() || nonSpaceDirs[e.Name()] {
 			continue
 		}
-		if _, err := fs.Stat(templates, filepath.Join("templates", e.Name(), "index.md")); err != nil {
-			if _, err := fs.Stat(templates, filepath.Join("templates", e.Name(), "playbook.md")); err != nil {
+		if _, err := fs.Stat(templates, path.Join("templates", e.Name(), "index.md")); err != nil {
+			if _, err := fs.Stat(templates, path.Join("templates", e.Name(), "playbook.md")); err != nil {
 				continue
 			}
 		}

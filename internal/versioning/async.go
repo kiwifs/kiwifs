@@ -178,6 +178,18 @@ func (a *AsyncGit) clearJournal() {
 	os.Remove(a.uncommittedLog)
 }
 
+func uniquePaths(paths []string) []string {
+	seen := make(map[string]bool, len(paths))
+	var out []string
+	for _, p := range paths {
+		if !seen[p] {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // buildMessage constructs a commit message from the batch. Single-path
 // batches use the original message; multi-path batches list every path
 // so `git log` stays useful.
@@ -218,11 +230,23 @@ func (a *AsyncGit) run() {
 		msg := buildMessage(batchActor, batchReqs)
 		ctx, cancel := context.WithTimeout(context.Background(), gitCmdTimeout)
 		defer cancel()
+		failed := false
 		if err := a.inner.BulkCommit(ctx, batchPaths, batchActor, msg); err != nil {
-			log.Printf("async-git: flush %d paths (actor=%s) failed: %v", len(batchPaths), batchActor, err)
-			return
+			// One bad path must not sink the rest of the batch, and the
+			// batch must not stay queued: it would fail every later flush.
+			log.Printf("async-git: flush %d paths (actor=%s) failed: %v; committing them one by one", len(batchPaths), batchActor, err)
+			for _, p := range uniquePaths(batchPaths) {
+				if err := a.inner.BulkCommit(ctx, []string{p}, batchActor, fmt.Sprintf("%s: %s", batchActor, p)); err != nil {
+					log.Printf("async-git: commit %s (actor=%s) failed: %v", p, batchActor, err)
+					failed = true
+				}
+			}
 		}
-		a.clearJournal()
+		// The journal is replayed on restart, so keep it while anything is
+		// still uncommitted.
+		if !failed {
+			a.clearJournal()
+		}
 		batchReqs = batchReqs[:0]
 		batchPaths = batchPaths[:0]
 	}

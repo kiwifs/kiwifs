@@ -8,7 +8,7 @@ import { kiwiRehypePlugins, kiwiRemarkPlugins, useKiwiMarkdownComponents } from 
 import * as kiwiMarkdown from "./kiwiMarkdown";
 import { kiwiSanitizeSchema } from "./kiwiMarkdown";
 import { buildResolver } from "./wikiLinks";
-import type { TreeEntry } from "./api";
+import { getCurrentSpace, getPrimarySpace, setCurrentSpace, setPrimarySpace, type TreeEntry } from "./api";
 
 let container: HTMLDivElement;
 let root: Root;
@@ -107,6 +107,47 @@ describe("useKiwiMarkdownComponents", () => {
 });
 
 describe("kiwiRemarkPlugins + kiwiRehypePlugins", () => {
+  it("keeps wiki and relative links in the active space when opened outside the app", async () => {
+    const previous = getCurrentSpace();
+    const primary = getPrimarySpace();
+    const navigate = vi.fn();
+    const tree: TreeEntry = {
+      path: "", name: "", isDir: true,
+      children: [{ path: "guides/First steps.md", name: "First steps.md", isDir: false }],
+    };
+    const plugins = kiwiRemarkPlugins({ resolver: buildResolver(tree), fromPath: "guides/a.md" });
+    function Links() {
+      const components = useKiwiMarkdownComponents({ path: "guides/a.md", navigate });
+      return (
+        <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} components={components}>
+          {"[[First steps#intro]] [[New page]] [notes](../notes%3F.md#todo) [web](https://kiwifs.com/a.md)"}
+        </ReactMarkdown>
+      );
+    }
+    const hrefs = () => Array.from(container.querySelectorAll("a"), (a) => a.getAttribute("href"));
+    try {
+      setPrimarySpace("main");
+      setCurrentSpace("team + ops");
+      await act(async () => root.render(<Links />));
+      expect(hrefs()).toEqual([
+        "/s/team%20%2B%20ops/page/guides/First%20steps.md#intro",
+        "/s/team%20%2B%20ops/page/New%20page.md",
+        "/s/team%20%2B%20ops/page/notes%3F.md#todo",
+        "https://kiwifs.com/a.md",
+      ]);
+      const missing = container.querySelector<HTMLAnchorElement>("a.wiki-link-missing")!;
+      await act(async () => missing.click());
+      expect(navigate).toHaveBeenCalledWith("New page.md");
+
+      setCurrentSpace("main");
+      await act(async () => root.render(<Links />));
+      expect(hrefs()[0]).toBe("/page/guides/First%20steps.md#intro");
+    } finally {
+      setCurrentSpace(previous);
+      setPrimarySpace(primary);
+    }
+  });
+
   it("keeps wiki-link hrefs and directive markers through sanitize", async () => {
     const tree: TreeEntry = {
       path: "",

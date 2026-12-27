@@ -11,16 +11,17 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 )
 
 var (
-	ErrNotFound    = errors.New("draft not found")
-	ErrConflict    = errors.New("merge conflict: main has diverged — rebase or resolve manually")
-	ErrMaxActive   = errors.New("maximum active drafts reached")
-	ErrEmptyRepo   = errors.New("repository has no commits — write at least one file before creating a draft")
+	ErrNotFound  = errors.New("draft not found")
+	ErrConflict  = errors.New("merge conflict: main has diverged — rebase or resolve manually")
+	ErrMaxActive = errors.New("maximum active drafts reached")
+	ErrEmptyRepo = errors.New("repository has no commits — write at least one file before creating a draft")
 )
 
 const gitTimeout = 30 * time.Second
@@ -116,6 +117,12 @@ func (m *Manager) List() []*Draft {
 	for _, d := range m.active {
 		out = append(out, d)
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].CreatedAt.Equal(out[j].CreatedAt) {
+			return out[i].CreatedAt.Before(out[j].CreatedAt)
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 
@@ -126,8 +133,11 @@ func (m *Manager) Diff(ctx context.Context, id string) (string, error) {
 	if !ok {
 		return "", ErrNotFound
 	}
-	base := m.defaultBranch(ctx)
-	return m.gitOutput(ctx, "diff", base+"..."+d.Branch)
+	out, err := m.gitOutputRaw(ctx, "diff", "HEAD..."+d.Branch)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(out, "\r\n"), nil
 }
 
 func (m *Manager) Merge(ctx context.Context, id string) error {
@@ -141,9 +151,11 @@ func (m *Manager) Merge(ctx context.Context, id string) error {
 
 	// Ensure any uncommitted changes in the draft worktree are committed
 	// before attempting the merge. External tools (imports, direct writes)
-	// may leave unstaged/uncommitted files in the worktree.
+	// may leave unstaged/uncommitted files in the worktree. If committing
+	// fails, abort the merge rather than removing the worktree and losing
+	// uncommitted edits.
 	if err := m.commitWorktreeChanges(ctx, d); err != nil {
-		log.Printf("draft: auto-commit in %s: %v", d.ID, err)
+		return fmt.Errorf("auto-commit draft %s: %w", d.ID, err)
 	}
 
 	if err := m.git(ctx, "merge", "--ff-only", d.Branch); err != nil {
@@ -179,15 +191,20 @@ func (m *Manager) Cleanup() {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
+	// Prune missing worktrees before deleting orphaned branches so git does
+	// not reject `branch -D` for a branch still marked as checked out.
+	_ = m.git(ctx, "worktree", "prune")
+
 	for id, d := range m.active {
 		if _, err := os.Stat(d.WorkDir); os.IsNotExist(err) {
 			log.Printf("draft: cleaning orphaned draft %s (worktree missing)", id)
-			_ = m.git(ctx, "branch", "-D", d.Branch)
+			if err := m.git(ctx, "branch", "-D", d.Branch); err != nil {
+				log.Printf("draft: delete orphaned branch %s: %v", d.Branch, err)
+			}
 			delete(m.active, id)
 		}
 	}
 
-	_ = m.git(ctx, "worktree", "prune")
 	m.saveManifestLocked()
 }
 
@@ -195,6 +212,7 @@ func (m *Manager) removeDraftLocked(ctx context.Context, d *Draft) {
 	if err := m.git(ctx, "worktree", "remove", "--force", d.WorkDir); err != nil {
 		log.Printf("draft: remove worktree %s: %v", d.ID, err)
 		os.RemoveAll(d.WorkDir)
+		_ = m.git(ctx, "worktree", "prune")
 	}
 	if err := m.git(ctx, "branch", "-D", d.Branch); err != nil {
 		log.Printf("draft: delete branch %s: %v", d.Branch, err)
@@ -211,11 +229,7 @@ func (m *Manager) git(ctx context.Context, args ...string) error {
 	return err
 }
 
-func (m *Manager) gitOutput(ctx context.Context, args ...string) (string, error) {
-	return m.gitOutputErr(ctx, args...)
-}
-
-func (m *Manager) gitOutputErr(ctx context.Context, args ...string) (string, error) {
+func (m *Manager) gitOutputRaw(ctx context.Context, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, gitTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", args...)
@@ -224,7 +238,15 @@ func (m *Manager) gitOutputErr(ctx context.Context, args ...string) (string, err
 	if err != nil {
 		return string(out), fmt.Errorf("git %s: %s: %w", args[0], strings.TrimSpace(string(out)), err)
 	}
-	return strings.TrimSpace(string(out)), nil
+	return string(out), nil
+}
+
+func (m *Manager) gitOutputErr(ctx context.Context, args ...string) (string, error) {
+	out, err := m.gitOutputRaw(ctx, args...)
+	if err != nil {
+		return out, err
+	}
+	return strings.TrimSpace(out), nil
 }
 
 type manifestEntry struct {
@@ -277,7 +299,23 @@ func (m *Manager) saveManifestLocked() {
 		log.Printf("draft: marshal manifest: %v", err)
 		return
 	}
-	if err := os.WriteFile(m.manifestPath(), data, 0o644); err != nil {
+	tmp, err := os.CreateTemp(m.draftsDir, ".manifest-*")
+	if err != nil {
+		log.Printf("draft: write manifest: %v", err)
+		return
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		log.Printf("draft: write manifest: %v", err)
+		return
+	}
+	if err := tmp.Close(); err != nil {
+		log.Printf("draft: write manifest: %v", err)
+		return
+	}
+	if err := os.Rename(tmpName, m.manifestPath()); err != nil {
 		log.Printf("draft: write manifest: %v", err)
 	}
 }
@@ -289,16 +327,6 @@ func (m *Manager) saveManifestLocked() {
 func (m *Manager) hasCommits(ctx context.Context) bool {
 	_, err := m.gitOutputErr(ctx, "rev-parse", "--verify", "HEAD")
 	return err == nil
-}
-
-// defaultBranch returns the name of the HEAD branch (e.g. "main", "master").
-// Falls back to "main" if detection fails.
-func (m *Manager) defaultBranch(ctx context.Context) string {
-	out, err := m.gitOutputErr(ctx, "symbolic-ref", "--short", "HEAD")
-	if err != nil || out == "" {
-		return "main"
-	}
-	return out
 }
 
 // commitWorktreeChanges stages and commits any uncommitted changes in the
@@ -327,13 +355,18 @@ func (m *Manager) commitWorktreeChanges(ctx context.Context, d *Draft) error {
 		return fmt.Errorf("add: %s: %w", strings.TrimSpace(string(out)), err)
 	}
 
+	actor := strings.TrimSpace(d.Actor)
+	if actor == "" {
+		actor = "kiwifs"
+	}
+
 	// Commit
 	cmd = exec.CommandContext(ctx, "git", "commit", "-m", fmt.Sprintf("draft/%s: auto-commit before merge", d.ID))
 	cmd.Dir = d.WorkDir
 	cmd.Env = append(os.Environ(),
-		"GIT_AUTHOR_NAME="+d.Actor,
+		"GIT_AUTHOR_NAME="+actor,
 		"GIT_AUTHOR_EMAIL=kiwifs@internal",
-		"GIT_COMMITTER_NAME="+d.Actor,
+		"GIT_COMMITTER_NAME="+actor,
 		"GIT_COMMITTER_EMAIL=kiwifs@internal",
 	)
 	if out, err := cmd.CombinedOutput(); err != nil {

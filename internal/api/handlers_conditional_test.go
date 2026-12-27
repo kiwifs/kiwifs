@@ -107,3 +107,17 @@ func TestReadFile_IfNoneMatch_Wildcard(t *testing.T) {
 		t.Fatalf("expected 304 with wildcard If-None-Match, got %d", rec.Code)
 	}
 }
+
+func TestReadFile_Directory_Returns404(t *testing.T) {
+	s := buildTestServer(t)
+	mustPutFile(t, s, "docs/readme.md", "# Hi\n")
+
+	for _, ep := range []string{"file", "peek"} {
+		req := httptest.NewRequest(http.MethodGet, "/api/kiwi/"+ep+"?path=docs", nil)
+		rec := httptest.NewRecorder()
+		s.echo.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("%s: expected 404 for a directory, got %d: %s", ep, rec.Code, rec.Body.String())
+		}
+	}
+}

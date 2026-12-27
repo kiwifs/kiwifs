@@ -89,19 +89,25 @@ func rewriteLinksInLine(line string, oldForms map[string]bool, newTarget string)
 			if len(sub) < 2 {
 				return match
 			}
-			target := strings.TrimSpace(sub[1])
+			// A case-insensitive match for a local link such as Space:Home/Specs
+			// must not also rewrite the qualified space:Home/Specs.
+			target := LocalWikiTarget(sub[1])
 			// Skip escaped-pipe links (e.g. [[target\|label]] in tables).
-			if strings.HasSuffix(target, "\\") {
+			if target == "" || strings.HasSuffix(target, "\\") {
 				return match
 			}
-			if !matchesTarget(target, oldForms) {
+			page, anchor := target, ""
+			if i := strings.IndexByte(target, '#'); i >= 0 {
+				page, anchor = target[:i], target[i:]
+			}
+			if !matchesTarget(strings.TrimSpace(page), oldForms) {
 				return match
 			}
 			changed = true
 			if len(sub) >= 3 && sub[2] != "" {
-				return "[[" + newTarget + "|" + sub[2] + "]]"
+				return "[[" + newTarget + anchor + "|" + sub[2] + "]]"
 			}
-			return "[[" + newTarget + "]]"
+			return "[[" + newTarget + anchor + "]]"
 		})
 		segments[i].text = rewritten
 	}

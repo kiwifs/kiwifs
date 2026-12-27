@@ -212,6 +212,9 @@ func (c *Cow) Log(_ context.Context, path string) ([]Version, error) {
 }
 
 func (c *Cow) Show(_ context.Context, path, hash string) ([]byte, error) {
+	if !ValidRef(hash) {
+		return nil, ErrInvalidRef
+	}
 	p := filepath.Join(c.versionsDir(path), hash+".md")
 	return os.ReadFile(p)
 }

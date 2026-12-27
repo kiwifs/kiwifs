@@ -86,6 +86,11 @@ type Handlers struct {
 
 	d2Once sync.Once
 	d2     *d2render.Renderer
+
+	treeMu    sync.Mutex
+	treeGen   uint64
+	treeCache map[string]treeCacheEntry
+	treeGroup singleflight.Group
 }
 
 func (h *Handlers) invalidateGraphCache() {

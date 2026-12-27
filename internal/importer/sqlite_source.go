@@ -4,29 +4,57 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
 )
 
 // SQLiteSource implements Source for SQLite databases.
 type SQLiteSource struct {
 	db    *sql.DB
+	conn  *sql.Conn
 	table string
 	query string
 }
 
-// NewSQLiteSource creates a SQLite source.
+const sqliteLimitAttached = 7
+
+var selectQueryRe = regexp.MustCompile(`(?is)^\s*(select|with)\b`)
+
+// NewSQLiteSource creates a SQLite source. The database is opened read-only
+// with ATTACH disabled and query must be a single SELECT, because the query
+// can come from an API caller: ATTACH or VACUUM INTO would otherwise read or
+// write arbitrary files on the server.
 func NewSQLiteSource(dbPath, table, query string) (*SQLiteSource, error) {
-	db, err := sql.Open("sqlite", dbPath)
+	query = strings.TrimRight(strings.TrimSpace(query), "; \t\r\n")
+	if query != "" && (!selectQueryRe.MatchString(query) || strings.Contains(query, ";")) {
+		return nil, fmt.Errorf("sqlite query must be a single SELECT statement")
+	}
+	dsn := (&url.URL{Scheme: "file", OmitHost: true, Path: dbPath, RawQuery: "mode=ro&_pragma=query_only(1)"}).String()
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite: %w", err)
 	}
-	if err := db.Ping(); err != nil {
+	db.SetMaxOpenConns(1)
+	conn, err := db.Conn(context.Background())
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	if _, err := sqlite.Limit(conn, sqliteLimitAttached, 0); err != nil {
+		conn.Close()
+		db.Close()
+		return nil, fmt.Errorf("open sqlite: %w", err)
+	}
+	if err := conn.PingContext(context.Background()); err != nil {
+		conn.Close()
 		db.Close()
 		return nil, fmt.Errorf("ping sqlite: %w", err)
 	}
-	return &SQLiteSource{db: db, table: table, query: query}, nil
+	return &SQLiteSource{db: db, conn: conn, table: table, query: query}, nil
 }
 
 func (s *SQLiteSource) Name() string { return s.table }
@@ -43,7 +71,7 @@ func (s *SQLiteSource) Stream(ctx context.Context) (<-chan Record, <-chan error)
 		if q == "" {
 			q = fmt.Sprintf("SELECT * FROM %s", quoteIdent(s.table))
 		}
-		rows, err := s.db.QueryContext(ctx, q)
+		rows, err := s.conn.QueryContext(ctx, q)
 		if err != nil {
 			errs <- fmt.Errorf("query: %w", err)
 			return
@@ -111,6 +139,7 @@ func (s *SQLiteSource) Stream(ctx context.Context) (<-chan Record, <-chan error)
 }
 
 func (s *SQLiteSource) Close() error {
+	s.conn.Close()
 	return s.db.Close()
 }
 

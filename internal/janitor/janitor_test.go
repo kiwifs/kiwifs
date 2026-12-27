@@ -682,3 +682,21 @@ func TestScan_KiwiAppSrcClimbingAboveRoot(t *testing.T) {
 		t.Fatalf("want two climbing, one root and one missing issue, got %+v", broken)
 	}
 }
+
+func TestScan_BrokenLinkIgnoresAnchor(t *testing.T) {
+	store, root := buildStore(t, map[string]string{
+		"old.md":  "# Old\n",
+		"page.md": "# Page\n\nSee [[old#Setup]], [[#Local]] and [[gone#Setup]].\n",
+	})
+	res, err := New(root, store, nil, 90).Scan(context.Background())
+	if err != nil {
+		t.Fatalf("Scan: %v", err)
+	}
+	var got []string
+	for _, is := range issuesByKind(res.Issues)[IssueBrokenLink] {
+		got = append(got, is.Related...)
+	}
+	if len(got) != 1 || got[0] != "gone#Setup" {
+		t.Fatalf("expected only gone#Setup flagged, got %v", got)
+	}
+}

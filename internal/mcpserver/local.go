@@ -39,6 +39,7 @@ import (
 	"github.com/kiwifs/kiwifs/internal/trash"
 	"github.com/kiwifs/kiwifs/internal/vectorstore"
 	"github.com/kiwifs/kiwifs/internal/versioning"
+	"github.com/kiwifs/kiwifs/internal/views"
 	"github.com/kiwifs/kiwifs/internal/workflow"
 )
 
@@ -52,6 +53,9 @@ type LocalBackend struct {
 	once     sync.Once
 	err      error
 	ownStack bool
+	// confineFiles keeps file paths given to import tools inside root. Set
+	// when MCP is served over HTTP; stdio MCP runs as the local user.
+	confineFiles bool
 }
 
 func NewLocalBackend(root string) *LocalBackend {
@@ -61,7 +65,7 @@ func NewLocalBackend(root string) *LocalBackend {
 // NewStackBackend returns an MCP backend backed by an existing bootstrap.Stack.
 // The caller retains stack lifetime; Close is a no-op.
 func NewStackBackend(stack *bootstrap.Stack) Backend {
-	b := &LocalBackend{root: stack.Root, stack: stack, ownStack: false}
+	b := &LocalBackend{root: stack.Root, stack: stack, ownStack: false, confineFiles: true}
 	b.once.Do(func() {
 		if sq, ok := stack.Searcher.(*search.SQLite); ok {
 			b.dvExec = dataview.NewExecutor(sq.ReadDB())
@@ -184,11 +188,12 @@ func (b *LocalBackend) Changes(ctx context.Context, since string, limit int) (*C
 		}
 	}
 
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	var args []string
 	if since != "" {
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("%s..HEAD", since), fmt.Sprintf("-%d", limit)}
 	} else {
-		args = []string{"log", "--format=%H|%an|%at|%s", fmt.Sprintf("-%d", limit)}
+		args = []string{"log", "--format=%H%x1f%an%x1f%at%x1f%s", fmt.Sprintf("-%d", limit)}
 	}
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Dir = b.root
@@ -212,7 +217,7 @@ func (b *LocalBackend) Changes(ctx context.Context, since string, limit int) (*C
 		if line == "" {
 			continue
 		}
-		parts := strings.SplitN(line, "|", 4)
+		parts := strings.SplitN(line, "\x1f", 4)
 		if len(parts) < 4 {
 			continue
 		}
@@ -809,6 +814,9 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 	if !ok {
 		return nil, fmt.Errorf("aggregate requires sqlite search backend")
 	}
+	if groupBy == "" || !dataview.ValidFieldName(groupBy) {
+		return nil, fmt.Errorf("invalid group_by field %q", groupBy)
+	}
 
 	calcs, err := parseCalcSpecsLocal(calc)
 	if err != nil {
@@ -836,11 +844,16 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 	var conditions []string
 	var args []any
 	if pathPrefix != "" {
-		conditions = append(conditions, "path LIKE ? || '%'")
-		args = append(args, pathPrefix)
+		conditions = append(conditions, `path LIKE ? ESCAPE '\'`)
+		args = append(args, search.LikePrefix(pathPrefix))
 	}
 	if where != "" {
-		conditions = append(conditions, where)
+		whereSQL, whereArgs, err := dataview.CompileWhere(where)
+		if err != nil {
+			return nil, fmt.Errorf("invalid where expression: %w", err)
+		}
+		conditions = append(conditions, "("+whereSQL+")")
+		args = append(args, whereArgs...)
 	}
 	if len(conditions) > 0 {
 		sb.WriteString(" WHERE " + strings.Join(conditions, " AND "))
@@ -905,7 +918,12 @@ func parseCalcSpecsLocal(raw string) ([]localCalcSpec, error) {
 			continue
 		}
 		fn, field, ok := strings.Cut(p, ":")
-		if !ok || field == "" {
+		if !ok || field == "" || !dataview.ValidFieldName(field) {
+			return nil, fmt.Errorf("invalid calc %q", p)
+		}
+		switch fn {
+		case "avg", "sum", "min", "max":
+		default:
 			return nil, fmt.Errorf("invalid calc %q", p)
 		}
 		specs = append(specs, localCalcSpec{fn: fn, field: field})
@@ -1098,8 +1116,8 @@ func buildLocalAnalytics(ctx context.Context, sq *search.SQLite, sched *janitor.
 	scopeSQL := ""
 	var scopeArgs []any
 	if scope != "" {
-		scopeSQL = " WHERE path LIKE ? || '%'"
-		scopeArgs = append(scopeArgs, scope)
+		scopeSQL = ` WHERE path LIKE ? ESCAPE '\'`
+		scopeArgs = append(scopeArgs, search.LikePrefix(scope))
 	}
 
 	var totalWordsNull *float64
@@ -1147,13 +1165,13 @@ func buildLocalAnalytics(ctx context.Context, sq *search.SQLite, sched *janitor.
 		}
 	}
 
-	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL`
+	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE (json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL)`
 	if scope != "" {
-		nfSQL += ` AND path LIKE ? || '%'`
+		nfSQL += ` AND path LIKE ? ESCAPE '\'`
 	}
 	var nfCount int
 	if scope != "" {
-		_ = db.QueryRowContext(ctx, nfSQL, scope).Scan(&nfCount)
+		_ = db.QueryRowContext(ctx, nfSQL, search.LikePrefix(scope)).Scan(&nfCount)
 	} else {
 		_ = db.QueryRowContext(ctx, nfSQL).Scan(&nfCount)
 	}
@@ -1883,7 +1901,8 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 
 	sinceArg := "--since=" + parsePeriod(period)
 
-	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H|%an|%at", sinceArg)
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
+	cmd := exec.CommandContext(ctx, "git", "log", "--numstat", "-z", "--format=%H%x1f%an%x1f%at", sinceArg)
 	cmd.Dir = b.root
 	out, err := cmd.Output()
 	if err != nil {
@@ -1904,8 +1923,8 @@ func (b *LocalBackend) Velocity(ctx context.Context, period string, limit int, p
 		if line == "" {
 			continue
 		}
-		if strings.Contains(line, "|") && !strings.Contains(line, "\t") {
-			parts := strings.SplitN(line, "|", 3)
+		if strings.Contains(line, "\x1f") && !strings.Contains(line, "\t") {
+			parts := strings.SplitN(line, "\x1f", 3)
 			if len(parts) >= 3 {
 				currentAuthor = parts[1]
 				ts, _ := strconv.ParseInt(parts[2], 10, 64)
@@ -2242,9 +2261,10 @@ func (b *LocalBackend) Timeline(ctx context.Context, limit, offset int, actor, e
 	}
 
 	// Run git log with --name-status to get files changed in each commit
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	args := []string{
 		"log",
-		"--pretty=format:COMMIT:%H|%aI|%an|%s",
+		"--pretty=format:COMMIT:%H%x1f%aI%x1f%an%x1f%s",
 		"--name-status",
 		"-n", strconv.Itoa(fetchLimit),
 		"--",
@@ -2305,8 +2325,8 @@ func (b *LocalBackend) parseTimelineLog(output, actorFilter, typeFilter, pathPre
 
 		// Check if this is a commit line
 		if strings.HasPrefix(line, "COMMIT:") {
-			// Parse commit header: COMMIT:<hash>|<timestamp>|<author>|<subject>
-			parts := strings.SplitN(line[7:], "|", 4)
+			// Parse commit header: COMMIT:<hash>\x1f<timestamp>\x1f<author>\x1f<subject>
+			parts := strings.SplitN(line[7:], "\x1f", 4)
 			if len(parts) < 4 {
 				continue
 			}
@@ -2417,6 +2437,9 @@ func (b *LocalBackend) ViewsGet(ctx context.Context, name string) (*ViewInfo, er
 	if err := b.init(); err != nil {
 		return nil, err
 	}
+	if err := views.ValidateName(name); err != nil {
+		return nil, err
+	}
 
 	path := filepath.Join(b.root, ".kiwi", "views", name+".json")
 	data, err := os.ReadFile(path)
@@ -2434,6 +2457,9 @@ func (b *LocalBackend) ViewsGet(ctx context.Context, name string) (*ViewInfo, er
 
 func (b *LocalBackend) ViewsSave(ctx context.Context, view ViewInfo) error {
 	if err := b.init(); err != nil {
+		return err
+	}
+	if err := views.ValidateName(view.Name); err != nil {
 		return err
 	}
 
@@ -2457,6 +2483,9 @@ func (b *LocalBackend) ViewsSave(ctx context.Context, view ViewInfo) error {
 
 func (b *LocalBackend) ViewsDelete(ctx context.Context, name string) error {
 	if err := b.init(); err != nil {
+		return err
+	}
+	if err := views.ValidateName(name); err != nil {
 		return err
 	}
 

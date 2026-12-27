@@ -74,10 +74,14 @@ func (e *Ollama) Embed(ctx context.Context, texts []string) ([][]float32, error)
 		return nil, fmt.Errorf("ollama embed: %s: %s", resp.Status, truncate(string(raw), 200))
 	}
 	var parsed struct {
-		Embeddings [][]float32 `json:"embeddings"`
+		Embeddings      [][]float32 `json:"embeddings"`
+		PromptEvalCount *int64      `json:"prompt_eval_count"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("ollama embed: decode: %w", err)
+	}
+	if parsed.PromptEvalCount != nil {
+		ReportUsage(ctx, *parsed.PromptEvalCount)
 	}
 	if e.dims == 0 && len(parsed.Embeddings) > 0 {
 		e.dims = len(parsed.Embeddings[0])

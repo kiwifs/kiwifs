@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -17,6 +16,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/kiwifs/kiwifs/internal/netguard"
 )
 
 // IssueExternalLinkRot flags an http(s) URL in a page that no longer answers
@@ -191,7 +192,7 @@ func newLinkChecker(o ExternalLinkOptions, cache map[string]linkResult) *linkChe
 	dialer := &net.Dialer{Timeout: o.Timeout}
 	dial := dialer.DialContext
 	if !o.AllowPrivate {
-		dial = publicOnlyDial(dialer, proxyAddrsFromEnv())
+		dial = netguard.PublicOnlyDial(dialer, netguard.ProxyAddrsFromEnv())
 	}
 	rt := &http.Transport{
 		Proxy:               http.ProxyFromEnvironment,
@@ -332,7 +333,7 @@ func (c *linkChecker) probe(ctx context.Context, u string) (res linkResult, ok b
 	// A refused private address is a policy decision, and a 429 says the
 	// host is rate-limiting us; neither says the link is dead, and caching
 	// either would hide the real answer for a whole TTL.
-	if errors.Is(err, errNonPublicAddress) || (err == nil && status == http.StatusTooManyRequests) {
+	if errors.Is(err, netguard.ErrNonPublicAddress) || (err == nil && status == http.StatusTooManyRequests) {
 		return linkResult{}, false
 	}
 	res = linkResult{Status: status, CheckedAt: time.Now().UTC()}
@@ -370,99 +371,6 @@ func describeLinkError(err error) string {
 		return "request timed out"
 	}
 	return err.Error()
-}
-
-var errNonPublicAddress = errors.New("refusing to probe a non-public address")
-
-var nonPublicPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),
-	netip.MustParsePrefix("100.64.0.0/10"),
-	netip.MustParsePrefix("192.0.0.0/24"),
-	netip.MustParsePrefix("198.18.0.0/15"),
-	netip.MustParsePrefix("64:ff9b:1::/48"),
-}
-
-func isPublicAddr(ip netip.Addr) bool {
-	ip = ip.Unmap()
-	if !ip.IsValid() || ip.IsLoopback() || ip.IsPrivate() || ip.IsUnspecified() ||
-		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsInterfaceLocalMulticast() || ip.IsMulticast() {
-		return false
-	}
-	for _, p := range nonPublicPrefixes {
-		if p.Contains(ip) {
-			return false
-		}
-	}
-	return true
-}
-
-// publicOnlyDial resolves the host itself and connects only when every
-// address is public, dialing the checked IP so a second DNS answer cannot
-// swap in an internal one. Connections to a configured proxy are let through:
-// the proxy is the operator's choice, and it does its own resolving.
-func publicOnlyDial(d *net.Dialer, proxies map[string]bool) func(context.Context, string, string) (net.Conn, error) {
-	return func(ctx context.Context, network, addr string) (net.Conn, error) {
-		if proxies[addr] {
-			return d.DialContext(ctx, network, addr)
-		}
-		host, port, err := net.SplitHostPort(addr)
-		if err != nil {
-			return nil, err
-		}
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-		if err != nil {
-			return nil, err
-		}
-		for _, ip := range ips {
-			if !isPublicAddr(ip) {
-				return nil, errNonPublicAddress
-			}
-		}
-		var lastErr error
-		for _, ip := range ips {
-			conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.Unmap().String(), port))
-			if err == nil {
-				return conn, nil
-			}
-			lastErr = err
-		}
-		if lastErr == nil {
-			lastErr = &net.DNSError{Err: "no addresses", Name: host, IsNotFound: true}
-		}
-		return nil, lastErr
-	}
-}
-
-// proxyAddrsFromEnv returns the host:port of every proxy http.ProxyFromEnvironment
-// could pick, in the form the transport dials them.
-func proxyAddrsFromEnv() map[string]bool {
-	out := map[string]bool{}
-	for _, name := range []string{"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"} {
-		raw := strings.TrimSpace(os.Getenv(name))
-		if raw == "" {
-			continue
-		}
-		if !strings.Contains(raw, "://") {
-			raw = "http://" + raw
-		}
-		u, err := url.Parse(raw)
-		if err != nil || u.Hostname() == "" {
-			continue
-		}
-		port := u.Port()
-		if port == "" {
-			switch u.Scheme {
-			case "https":
-				port = "443"
-			case "socks5", "socks5h":
-				port = "1080"
-			default:
-				port = "80"
-			}
-		}
-		out[net.JoinHostPort(u.Hostname(), port)] = true
-	}
-	return out
 }
 
 func linkCachePath(root string) string {

@@ -49,6 +49,12 @@ func ApplyPatch(doc []byte, ops []PatchOp) ([]byte, *PatchResult, error) {
 	if err := json.Unmarshal(doc, &canvas); err != nil {
 		return nil, nil, fmt.Errorf("parse canvas: %w", err)
 	}
+	if canvas.Nodes == nil {
+		canvas.Nodes = []json.RawMessage{}
+	}
+	if canvas.Edges == nil {
+		canvas.Edges = []json.RawMessage{}
+	}
 
 	nodeIdx := buildIDIndex(canvas.Nodes)
 	edgeIdx := buildIDIndex(canvas.Edges)
@@ -180,9 +186,15 @@ func mergeJSON(base, patch json.RawMessage) (json.RawMessage, error) {
 	if err := json.Unmarshal(base, &baseMap); err != nil {
 		return nil, err
 	}
+	if baseMap == nil {
+		return nil, fmt.Errorf("base element must be a JSON object")
+	}
 	var patchMap map[string]json.RawMessage
 	if err := json.Unmarshal(patch, &patchMap); err != nil {
 		return nil, err
+	}
+	if patchMap == nil {
+		return nil, fmt.Errorf("patch payload must be a JSON object")
 	}
 	for k, v := range patchMap {
 		baseMap[k] = v

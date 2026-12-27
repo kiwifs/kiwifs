@@ -99,11 +99,12 @@ func (h *Handlers) fetchTimelineEvents(ctx context.Context, limit int, actorFilt
 	}
 
 	// Run git log with --name-status to get files changed in each commit
-	// Format: COMMIT:<hash>|<timestamp>|<author>|<subject>
+	// Format: COMMIT:<hash>\x1f<timestamp>\x1f<author>\x1f<subject>
 	// Followed by lines: <status>\t<path>
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	args := []string{
 		"log",
-		"--pretty=format:COMMIT:%H|%aI|%an|%s",
+		"--pretty=format:COMMIT:%H%x1f%aI%x1f%an%x1f%s",
 		"--name-status",
 		"-n", strconv.Itoa(fetchLimit),
 		"--",
@@ -158,8 +159,8 @@ func parseGitLog(output, actorFilter, typeFilter, pathPrefix string) ([]timeline
 
 		// Check if this is a commit line
 		if strings.HasPrefix(line, "COMMIT:") {
-			// Parse commit header: COMMIT:<hash>|<timestamp>|<author>|<subject>
-			parts := strings.SplitN(line[7:], "|", 4)
+			// Parse commit header: COMMIT:<hash>\x1f<timestamp>\x1f<author>\x1f<subject>
+			parts := strings.SplitN(line[7:], "\x1f", 4)
 			if len(parts) < 4 {
 				continue
 			}

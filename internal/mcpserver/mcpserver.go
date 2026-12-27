@@ -53,7 +53,9 @@ func New(opts Options) (*server.MCPServer, Backend, error) {
 	case opts.Remote != "":
 		backend = NewRemoteBackend(opts.Remote, opts.APIKey, opts.Space)
 	default:
-		backend = NewLocalBackend(opts.Root)
+		lb := NewLocalBackend(opts.Root)
+		lb.confineFiles = opts.HTTP
+		backend = lb
 	}
 
 	em := opts.Emitter
@@ -2278,6 +2280,15 @@ func handleImport(b Backend, opts Options) server.ToolHandlerFunc {
 		if err := lb.init(); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("init: %v", err)), nil
 		}
+		for _, k := range []string{"file", "db"} {
+			if p, _ := args[k].(string); p != "" {
+				resolved, err := lb.confinedPath(p)
+				if err != nil {
+					return mcp.NewToolResultError(err.Error()), nil
+				}
+				args[k] = resolved
+			}
+		}
 
 		src, err := buildMCPSource(args, from)
 		if err != nil {
@@ -2352,6 +2363,10 @@ func handleIngest(b Backend) server.ToolHandlerFunc {
 		if err := lb.init(); err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("init: %v", err)), nil
 		}
+		filePath, err := lb.confinedPath(filePath)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
+		}
 
 		splitMode, _ := args["split_mode"].(string)
 		if splitMode == "" {
@@ -2393,6 +2408,13 @@ func handleIngest(b Backend) server.ToolHandlerFunc {
 		}
 		return mcp.NewToolResultText(sb.String()), nil
 	}
+}
+
+func (b *LocalBackend) confinedPath(p string) (string, error) {
+	if !b.confineFiles {
+		return p, nil
+	}
+	return importer.ResolveWithinRoot(b.root, p)
 }
 
 func buildMCPSource(args map[string]any, from string) (importer.Source, error) {
@@ -2590,6 +2612,10 @@ func handleExportDocument(b Backend) server.ToolHandlerFunc {
 		path, _ := args["path"].(string)
 		if path == "" {
 			return mcp.NewToolResultError("path is required (file or directory to export)"), nil
+		}
+		path, err = docexport.CleanInputPath(lb.root, path)
+		if err != nil {
+			return mcp.NewToolResultError(err.Error()), nil
 		}
 
 		theme, _ := args["theme"].(string)

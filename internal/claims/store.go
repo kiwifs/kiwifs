@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"sort"
 	"time"
 )
 
@@ -146,27 +147,69 @@ func (s *Store) Rename(ctx context.Context, renames map[string]string) error {
 	if len(renames) == 0 {
 		return nil
 	}
+	sources := make([]string, 0, len(renames))
+	for from, to := range renames {
+		if from == to {
+			continue
+		}
+		sources = append(sources, from)
+	}
+	if len(sources) == 0 {
+		return nil
+	}
+	sort.Strings(sources)
+
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+
 	now := time.Now().UTC().Format(time.RFC3339)
-	for from, to := range renames {
-		if to == "" {
-			if _, err := tx.ExecContext(ctx, `DELETE FROM claims WHERE path = ?`, from); err != nil {
-				return fmt.Errorf("drop claim %s: %w", from, err)
-			}
+
+	type movedClaim struct {
+		to        string
+		claimedBy string
+		claimedAt string
+		expiresAt string
+	}
+	var moves []movedClaim
+
+	// Lift every source row before writing destinations so swaps, chains, and
+	// drops cannot collide on the primary key or depend on map iteration order.
+	for _, from := range sources {
+		to := renames[from]
+		var claimedBy, claimedAt, expiresAt string
+		err := tx.QueryRowContext(ctx,
+			`SELECT claimed_by, claimed_at, expires_at FROM claims WHERE path = ?`,
+			from).Scan(&claimedBy, &claimedAt, &expiresAt)
+		if err == sql.ErrNoRows {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM claims WHERE path = ? AND expires_at < ?`, to, now); err != nil {
-			return fmt.Errorf("clear stale claim %s: %w", to, err)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE OR IGNORE claims SET path = ? WHERE path = ?`, to, from); err != nil {
-			return fmt.Errorf("move claim %s: %w", from, err)
+		if err != nil {
+			return fmt.Errorf("read claim %s: %w", from, err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM claims WHERE path = ?`, from); err != nil {
 			return fmt.Errorf("drop claim %s: %w", from, err)
+		}
+		if to != "" && expiresAt >= now {
+			moves = append(moves, movedClaim{
+				to:        to,
+				claimedBy: claimedBy,
+				claimedAt: claimedAt,
+				expiresAt: expiresAt,
+			})
+		}
+	}
+
+	for _, mv := range moves {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM claims WHERE path = ? AND expires_at < ?`, mv.to, now); err != nil {
+			return fmt.Errorf("clear stale claim %s: %w", mv.to, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT OR IGNORE INTO claims (path, claimed_by, claimed_at, expires_at) VALUES (?, ?, ?, ?)`,
+			mv.to, mv.claimedBy, mv.claimedAt, mv.expiresAt); err != nil {
+			return fmt.Errorf("move claim to %s: %w", mv.to, err)
 		}
 	}
 	return tx.Commit()

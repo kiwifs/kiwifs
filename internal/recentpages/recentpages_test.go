@@ -13,14 +13,10 @@ import (
 )
 
 func TestParseGitRecent_DedupesMarkdown(t *testing.T) {
-	output := `COMMIT:abc|2026-06-16T10:00:00Z|alice|first
-M	pages/a.md
-COMMIT:def|2026-06-15T09:00:00Z|bob|second
-M	pages/b.md
-M	pages/a.md
-D	pages/old.md
-M	.kiwi/config.toml
-M	notes.txt`
+	output := "COMMIT:abc\x1f2026-06-16T10:00:00Z\x1falice\x1ffirst\n" +
+		"M\tpages/a.md\n" +
+		"COMMIT:def\x1f2026-06-15T09:00:00Z\x1fbob\x1fsecond\n" +
+		"M\tpages/b.md\nM\tpages/a.md\nD\tpages/old.md\nM\t.kiwi/config.toml\nM\tnotes.txt"
 	pages := parseGitRecent(output, 10)
 	if len(pages) != 2 {
 		t.Fatalf("got %d pages, want 2", len(pages))
@@ -112,5 +108,35 @@ func TestList_NonASCIIPath(t *testing.T) {
 		if pages[i].Path != w.path || pages[i].Title != w.title || pages[i].Actor != "alice" {
 			t.Errorf("page %d = %+v, want path %q title %q", i, pages[i], w.path, w.title)
 		}
+	}
+}
+
+func TestList_PipeInActor(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not in PATH")
+	}
+	ctx := context.Background()
+	root := t.TempDir()
+	store, err := storage.NewLocal(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := versioning.NewGit(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.md"), []byte("body"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Commit(ctx, "a.md", "Ann | Ops", "Ann | Ops: a.md"); err != nil {
+		t.Fatal(err)
+	}
+
+	pages, err := List(ctx, root, store, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 1 || pages[0].Path != "a.md" || pages[0].Actor != "Ann | Ops" {
+		t.Errorf("pages = %+v, want a.md by Ann | Ops", pages)
 	}
 }

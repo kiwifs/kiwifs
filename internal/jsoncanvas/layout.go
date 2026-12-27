@@ -28,6 +28,12 @@ func AutoLayout(doc []byte, algo string) ([]byte, int, int, error) {
 	if err := json.Unmarshal(doc, &canvas); err != nil {
 		return nil, 0, 0, fmt.Errorf("parse canvas: %w", err)
 	}
+	if canvas.Nodes == nil {
+		canvas.Nodes = []json.RawMessage{}
+	}
+	if canvas.Edges == nil {
+		canvas.Edges = []json.RawMessage{}
+	}
 
 	if len(canvas.Nodes) == 0 {
 		out, _ := json.MarshalIndent(canvas, "", "  ")
@@ -56,7 +62,9 @@ func AutoLayout(doc []byte, algo string) ([]byte, int, int, error) {
 		id, _ := extractID(raw)
 		if pos, ok := positions[id]; ok {
 			var obj map[string]json.RawMessage
-			_ = json.Unmarshal(raw, &obj)
+			if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+				continue
+			}
 			obj["x"], _ = json.Marshal(pos.x)
 			obj["y"], _ = json.Marshal(pos.y)
 			canvas.Nodes[i], _ = json.Marshal(obj)

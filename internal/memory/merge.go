@@ -3,6 +3,8 @@ package memory
 import (
 	"bytes"
 	"fmt"
+	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,10 +43,10 @@ func InjectMergedFrom(content []byte, newEntries []MergedFromEntry) ([]byte, err
 	var toAdd []MergedFromEntry
 	now := time.Now().UTC().Format(time.RFC3339)
 	for _, e := range newEntries {
-		if e.Type == "" {
+		if strings.TrimSpace(e.Type) == "" {
 			return nil, fmt.Errorf("memory: merged-from entry needs type")
 		}
-		if e.ID == "" && e.Path == "" {
+		if strings.TrimSpace(e.ID) == "" && normalizeRelPath(e.Path) == "" {
 			return nil, fmt.Errorf("memory: merged-from entry needs id or path")
 		}
 		if e.Date == "" {
@@ -99,14 +101,38 @@ func InjectMergedFrom(content []byte, newEntries []MergedFromEntry) ([]byte, err
 	return out.Bytes(), nil
 }
 
+func normalizeRelPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" {
+		return ""
+	}
+	p = strings.ReplaceAll(p, "\\", "/")
+	p = strings.TrimPrefix(path.Clean("/"+p), "/")
+	if p == "" || p == "." {
+		return ""
+	}
+	return p
+}
+
+func scalarString(v any) string {
+	switch s := v.(type) {
+	case string:
+		return strings.TrimSpace(s)
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return fmt.Sprintf("%d", s)
+	case float64:
+		return strconv.FormatFloat(s, 'f', -1, 64)
+	default:
+		return ""
+	}
+}
+
 func mergeKey(e *MergedFromEntry) string {
 	typ := strings.ToLower(strings.TrimSpace(e.Type))
-	if e.ID != "" {
-		return typ + ":" + strings.TrimSpace(e.ID)
+	if id := strings.TrimSpace(e.ID); id != "" {
+		return typ + ":" + id
 	}
-	p := strings.TrimSpace(e.Path)
-	p = strings.ReplaceAll(p, "\\", "/")
-	return typ + ":path:" + p
+	return typ + ":path:" + normalizeRelPath(e.Path)
 }
 
 func parseMergedFromKeys(content []byte) (map[string]struct{}, error) {
@@ -135,12 +161,16 @@ func mergedKeysFromFM(m map[string]any) (map[string]struct{}, error) {
 		return out, err
 	}
 	for _, e := range entries {
-		typ, _ := e["type"].(string)
+		typ := scalarString(e["type"])
 		if typ == "" {
 			continue
 		}
-		id, _ := e["id"].(string)
+		id := scalarString(e["id"])
 		pth, _ := e["path"].(string)
+		pth = normalizeRelPath(pth)
+		if id == "" && pth == "" {
+			continue
+		}
 		ee := MergedFromEntry{Type: typ, ID: id, Path: pth}
 		out[mergeKey(&ee)] = struct{}{}
 	}

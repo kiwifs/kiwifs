@@ -85,9 +85,22 @@ jobs:
               return;
             }
 
-            // --- DOES NOT MATCH: close with helpful message ---
+            // A detailed free-form report is as useful as a templated one.
+            // Keep it open and flag it; only near-empty issues get closed.
+            // Spam is spam-filter.yml's job, so nothing here locks.
+            const substance = body.replace(/\s+/g, '').length;
+            if (substance >= 200) {
+              console.log(`Issue #${issue.number} is free-form but substantive (${substance} chars) — labelling`);
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: issue.number,
+                labels: ['needs-triage'],
+              });
+              return;
+            }
 
-            console.log(`Issue #${issue.number} by ${author} does not match any template — closing`);
+            console.log(`Issue #${issue.number} by ${author} is near-empty and off-template — closing`);
 
             const { data: current } = await github.rest.issues.get({
               owner: context.repo.owner,
@@ -95,16 +108,15 @@ jobs:
               issue_number: issue.number,
             });
 
-            if (current.state === 'closed' && current.locked) {
-              console.log(`Issue #${issue.number} already closed and locked — skipping`);
+            if (current.state === 'closed') {
+              console.log(`Issue #${issue.number} already closed — skipping`);
               return;
             }
 
             const closeComment = [
               `Hi @${author}, thanks for reaching out!`,
               '',
-              'This issue was automatically closed because it doesn\'t appear to use one of our issue templates.',
-              'This helps us keep issues organized and actionable.',
+              'This issue was automatically closed because it doesn\'t use one of our issue templates and doesn\'t have enough detail for us to act on.',
               '',
               '**To resubmit, please use one of these templates:**',
               `- [Bug report](https://github.com/${context.repo.owner}/${context.repo.repo}/issues/new?template=bug_report.yml)`,
@@ -112,7 +124,7 @@ jobs:
               '',
               `If you have a question instead, please use [Discussions](https://github.com/${context.repo.owner}/${context.repo.repo}/discussions).`,
               '',
-              '*This is an automated action. If you believe this was a mistake, please re-open with a template or contact the maintainers.*',
+              '*This is an automated action. If it got this wrong, just reply here and a maintainer will reopen it.*',
             ].join('\n');
 
             const tolerateModerationRace = (step, error) => {
@@ -144,15 +156,4 @@ jobs:
               });
             } catch (error) {
               tolerateModerationRace('closeIssue', error);
-            }
-
-            try {
-              await github.rest.issues.lock({
-                owner: context.repo.owner,
-                repo: context.repo.repo,
-                issue_number: issue.number,
-                lock_reason: 'spam',
-              });
-            } catch (error) {
-              tolerateModerationRace('lockIssue', error);
             }

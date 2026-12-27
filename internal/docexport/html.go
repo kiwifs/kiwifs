@@ -54,8 +54,11 @@ func (e *HTMLExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResu
 
 	// Self-contained: embed all resources into a single file.
 	// --embed-resources (Pandoc 2.19+) supersedes the deprecated --self-contained.
+	// Pandoc would embed any local file a page names (<img src="/etc/passwd">,
+	// <iframe src="../../.kiwi/config.toml">), so it runs sandboxed and the
+	// knowledge base's own images are inlined afterwards through storage.
 	if opts.SelfContained {
-		args = append(args, "--embed-resources")
+		args = append(args, "--embed-resources", "--sandbox")
 	}
 
 	// Apply theme.
@@ -63,14 +66,25 @@ func (e *HTMLExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResu
 		args = append(args, "--template="+tmpl)
 	}
 	if css := resolveThemeCSS(opts.Theme); css != "" {
-		args = append(args, "--css="+css)
+		if opts.SelfContained {
+			header, herr := styleHeader(tmpDir, css)
+			if herr != nil {
+				return nil, herr
+			}
+			args = append(args, "--include-in-header="+header)
+		} else {
+			args = append(args, "--css="+css)
+		}
 	}
 
 	// Metadata.
 	args = appendMetadataArgs(args, metadata, opts.Metadata)
 
 	// Bibliography.
-	args = appendBibliographyArgs(args, opts, e.root)
+	args, err = appendBibliographyArgs(args, opts, e.root)
+	if err != nil {
+		return nil, err
+	}
 
 	// Cross-references.
 	if opts.CrossRef && IsAvailable("pandoc-crossref") {
@@ -97,6 +111,9 @@ func (e *HTMLExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResu
 	data, err := os.ReadFile(outputPath)
 	if err != nil {
 		return nil, fmt.Errorf("read output: %w", err)
+	}
+	if opts.SelfContained {
+		data = inlineImages(ctx, e.provider, opts.InputPath, data)
 	}
 
 	return &ExportResult{

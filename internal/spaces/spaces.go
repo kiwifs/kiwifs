@@ -1,6 +1,8 @@
 package spaces
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -531,7 +533,21 @@ func FilterKeysForSpace(cfg *config.Config, spaceName string) *config.Config {
 			})
 		}
 	}
+	if len(out.Auth.APIKeys) == 0 {
+		// An empty key list means "no auth configured" to every checker, so
+		// a space no key applies to would be served without a login. Lock
+		// it with a key nobody holds instead.
+		out.Auth.APIKeys = []config.APIKeyEntry{{Key: lockedSpaceKey(), Actor: "locked", Scope: "read"}}
+	}
 	return &out
+}
+
+func lockedSpaceKey() string {
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		panic("spaces: crypto/rand failed: " + err.Error())
+	}
+	return "locked-" + hex.EncodeToString(b)
 }
 
 // Handler returns an HTTP handler that routes multi-space requests.

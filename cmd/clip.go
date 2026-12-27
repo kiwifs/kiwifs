@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
+	"time"
 
 	"github.com/kiwifs/kiwifs/internal/bootstrap"
 	"github.com/kiwifs/kiwifs/internal/clipper"
@@ -70,7 +72,7 @@ func runClip(cmd *cobra.Command, args []string) error {
 	}
 
 	log.Printf("Clipping %s...", url)
-	result, content, err := clipper.Clip(ctx, clipReq, nil)
+	result, content, err := clipper.Clip(ctx, clipReq, &http.Client{Timeout: 30 * time.Second})
 	if err != nil {
 		return fmt.Errorf("clip failed: %w", err)
 	}

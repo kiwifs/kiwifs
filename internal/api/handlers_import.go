@@ -99,6 +99,9 @@ func (h *Handlers) Import(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "from is required")
 	}
 
+	if err := h.confineSourcePaths(&req); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(req)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -176,6 +179,22 @@ func (h *Handlers) Import(c echo.Context) error {
 		Archived: stats.Archived,
 		Errors:   stats.Errors,
 	})
+}
+
+// confineSourcePaths keeps file-based sources inside the knowledge base;
+// files from elsewhere arrive through /import/upload or the CLI.
+func (h *Handlers) confineSourcePaths(ir *importRequest) error {
+	for _, p := range []*string{&ir.File, &ir.Path, &ir.DB} {
+		if *p == "" {
+			continue
+		}
+		resolved, err := importer.ResolveWithinRoot(h.root, *p)
+		if err != nil {
+			return err
+		}
+		*p = resolved
+	}
+	return nil
 }
 
 func coalesce(ss ...string) string {
@@ -273,12 +292,9 @@ func buildAirbyteCloudSource(req importRequest) (importer.Source, error) {
 }
 
 func buildAirbyteSource(req importRequest) (importer.Source, error) {
-	image := req.AirbyteImage
-	if image == "" {
-		image = importer.LookupAirbyteImage(req.From)
-	}
-	if image == "" {
-		return nil, fmt.Errorf("no Airbyte connector image found for %q", req.From)
+	image, err := airbyteImageFor(req.AirbyteImage, req.From)
+	if err != nil {
+		return nil, err
 	}
 
 	config := req.AirbyteConfig
@@ -296,6 +312,22 @@ func buildAirbyteSource(req importRequest) (importer.Source, error) {
 		Streams:    req.Streams,
 		SourceName: req.From,
 	})
+}
+
+// airbyteImageFor picks the connector image for a request. A requested
+// image, or a "from" naming an image, must be an official Airbyte connector.
+func airbyteImageFor(requested, from string) (string, error) {
+	image := requested
+	if image == "" {
+		image = importer.LookupAirbyteImage(from)
+	}
+	if image == "" {
+		return "", fmt.Errorf("no Airbyte connector for %q", from)
+	}
+	if !importer.IsOfficialAirbyteImage(image) {
+		return "", fmt.Errorf("airbyte image %q is not allowed: only airbyte/source-* connectors can be run from the API", image)
+	}
+	return image, nil
 }
 
 // legacyToAirbyteConfig translates traditional import request fields into
@@ -402,7 +434,7 @@ func buildBuiltinSource(req importRequest) (importer.Source, error) {
 		if req.File != "" {
 			return importer.NewCroissant(req.File)
 		}
-		return importer.NewCroissantFromURL(req.URL)
+		return importer.NewCroissantFromURL(req.URL, nil)
 	case "notion":
 		apiKey := req.APIKey
 		if apiKey == "" {
@@ -437,8 +469,8 @@ func buildBuiltinSource(req importRequest) (importer.Source, error) {
 	default:
 		// Try Airbyte as final fallback for unknown source types
 		if importer.DockerAvailable() {
-			image := importer.LookupAirbyteImage(req.From)
-			if image != "" && req.AirbyteConfig != nil {
+			image, err := airbyteImageFor("", req.From)
+			if err == nil && req.AirbyteConfig != nil {
 				return importer.NewAirbyteSource(importer.AirbyteSourceOpts{
 					Image:      image,
 					Config:     req.AirbyteConfig,
@@ -665,6 +697,9 @@ func (h *Handlers) ImportPreview(c echo.Context) error {
 	ir.FieldMappings = req.FieldMappings
 	ir.Limit = limit
 
+	if err := h.confineSourcePaths(&ir); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(ir)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -705,6 +740,9 @@ func (h *Handlers) ImportInferFields(c echo.Context) error {
 	}
 
 	ir := previewToImportRequest(req)
+	if err := h.confineSourcePaths(&ir); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 	src, err := buildAPISource(ir)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
@@ -811,7 +849,7 @@ func (h *Handlers) ListConnections(c echo.Context) error {
 	if h.connStore == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	return c.JSON(http.StatusOK, h.connStore.List())
+	return c.JSON(http.StatusOK, redactConnections(h.connStore.List()))
 }
 
 // SaveConnection godoc
@@ -843,11 +881,17 @@ func (h *Handlers) SaveConnection(c echo.Context) error {
 	if conn.Name == "" {
 		conn.Name = conn.From
 	}
+	if conn.ID != "" {
+		if stored, ok := h.connStore.Get(conn.ID); ok {
+			conn.DSN = importer.RestoreRedacted(conn.DSN, stored.DSN)
+			conn.URI = importer.RestoreRedacted(conn.URI, stored.URI)
+		}
+	}
 
 	if err := h.connStore.Save(&conn); err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	return c.JSON(http.StatusOK, conn)
+	return c.JSON(http.StatusOK, conn.Redacted())
 }
 
 // DeleteConnection godoc
@@ -925,7 +969,15 @@ func (h *Handlers) ToggleSync(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
 
-	return c.JSON(http.StatusOK, conn)
+	return c.JSON(http.StatusOK, conn.Redacted())
+}
+
+func redactConnections(conns []*importer.ConnectionMeta) []*importer.ConnectionMeta {
+	out := make([]*importer.ConnectionMeta, len(conns))
+	for i, c := range conns {
+		out[i] = c.Redacted()
+	}
+	return out
 }
 
 // SyncStatus godoc
@@ -941,7 +993,7 @@ func (h *Handlers) SyncStatus(c echo.Context) error {
 	if h.connStore == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	return c.JSON(http.StatusOK, h.connStore.ListSyncEnabled())
+	return c.JSON(http.StatusOK, redactConnections(h.connStore.ListSyncEnabled()))
 }
 
 // RunConnection godoc
@@ -1103,12 +1155,9 @@ func (h *Handlers) ImportAirbyteSpec(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "invalid request body")
 	}
 
-	image := req.AirbyteImage
-	if image == "" {
-		image = importer.LookupAirbyteImage(req.From)
-	}
-	if image == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("no Airbyte connector for %q", req.From))
+	image, err := airbyteImageFor(req.AirbyteImage, req.From)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	// Prefer Docker if available
@@ -1169,12 +1218,9 @@ func (h *Handlers) ImportAirbyteCheck(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "config is required")
 	}
 
-	image := req.AirbyteImage
-	if image == "" {
-		image = importer.LookupAirbyteImage(req.From)
-	}
-	if image == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("no Airbyte connector for %q", req.From))
+	image, err := airbyteImageFor(req.AirbyteImage, req.From)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	if !importer.DockerAvailable() {
@@ -1220,12 +1266,9 @@ func (h *Handlers) ImportAirbyteDiscover(c echo.Context) error {
 		return echo.NewHTTPError(http.StatusBadRequest, "config is required")
 	}
 
-	image := req.AirbyteImage
-	if image == "" {
-		image = importer.LookupAirbyteImage(req.From)
-	}
-	if image == "" {
-		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("no Airbyte connector for %q", req.From))
+	image, err := airbyteImageFor(req.AirbyteImage, req.From)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
 
 	if !importer.DockerAvailable() {

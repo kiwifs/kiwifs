@@ -106,7 +106,7 @@ func isWriteMethod(method string) bool {
 // abs resolves a WebDAV path (always slash-separated, may have leading '/')
 // to an absolute local path and guards against traversal outside the root.
 func (f *FS) abs(name string) (string, string, error) {
-	absPath, err := storage.GuardPath(f.root, strings.TrimPrefix(name, "/"))
+	absPath, err := storage.ResolveInRoot(f.root, strings.TrimPrefix(name, "/"))
 	if err != nil {
 		return "", "", os.ErrPermission
 	}

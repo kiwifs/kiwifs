@@ -2,9 +2,11 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/kiwifs/kiwifs/internal/bootstrap"
 	"github.com/kiwifs/kiwifs/internal/config"
@@ -299,7 +301,7 @@ func buildSource(cmd *cobra.Command, from string) (importer.Source, error) {
 		if filePath != "" {
 			return importer.NewCroissant(filePath)
 		}
-		return importer.NewCroissantFromURL(croissantURL)
+		return importer.NewCroissantFromURL(croissantURL, &http.Client{Timeout: 30 * time.Second})
 
 	case "markdown":
 		path, _ := cmd.Flags().GetString("path")

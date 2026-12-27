@@ -102,6 +102,10 @@ func linkTargetMatch(linkAlias, pageAlias string) string {
 // is a bound relation filter and args[1].SQL already refers to the target
 // page's alias.
 func compileRollup(args []compiledArg) (string, []any, error) {
+	return compileRollupForSource(args, "file_meta.path")
+}
+
+func compileRollupForSource(args []compiledArg, sourcePathColumn string) (string, []any, error) {
 	if len(args) != 2 {
 		return "", nil, fmt.Errorf("rollup() requires 2 arguments (link field, expression on the linked page)")
 	}
@@ -109,11 +113,12 @@ func compileRollup(args []compiledArg) (string, []any, error) {
 	// outbound links of this kind gets an empty array rather than NULL.
 	sql := fmt.Sprintf(
 		"(SELECT json_group_array(%s) FROM links AS %s JOIN file_meta AS %s ON %s"+
-			" WHERE %s.source = file_meta.path AND %s)",
+			" WHERE %s.source = %s AND %s)",
 		args[1].SQL,
 		rollupLinkAlias, rollupTargetAlias,
 		linkTargetMatch(rollupLinkAlias, rollupTargetAlias),
 		rollupLinkAlias,
+		sourcePathColumn,
 		args[0].SQL,
 	)
 	var params []any
@@ -128,12 +133,22 @@ func init() {
 	}
 }
 
+func jsonContainsSQL(doc, path, needle string) string {
+	return fmt.Sprintf("EXISTS (SELECT 1 FROM json_each(%s, %s) AS _je WHERE _je.value = %s)", doc, path, needle)
+}
+
+func jsonLengthSQL(doc, path string) string {
+	return fmt.Sprintf(
+		"CASE json_type(%s, %s) WHEN 'array' THEN json_array_length(%s, %s) ELSE length(json_extract(%s, %s)) END",
+		doc, path, doc, path, doc, path,
+	)
+}
+
 func compileContains(args []compiledArg) (string, []any, error) {
 	if len(args) != 2 {
 		return "", nil, fmt.Errorf("contains() requires 2 arguments")
 	}
-	sql := fmt.Sprintf("EXISTS (SELECT 1 FROM json_each(file_meta.frontmatter, %s) AS _je WHERE _je.value = %s)",
-		args[0].SQL, args[1].SQL)
+	sql := jsonContainsSQL("file_meta.frontmatter", args[0].SQL, args[1].SQL)
 	var params []any
 	params = append(params, args[0].Params...)
 	params = append(params, args[1].Params...)
@@ -144,12 +159,10 @@ func compileLength(args []compiledArg) (string, []any, error) {
 	if len(args) != 1 {
 		return "", nil, fmt.Errorf("length() requires 1 argument")
 	}
-	// args[0].SQL is a JSON path like '$.name' for FieldRef args (due to
-	// special-casing in compileFuncCall). We need json_extract for the ELSE
-	// branch so length operates on the actual value, not the path literal.
-	sql := fmt.Sprintf(
-		"CASE json_type(file_meta.frontmatter, %s) WHEN 'array' THEN json_array_length(file_meta.frontmatter, %s) ELSE length(json_extract(file_meta.frontmatter, %s)) END",
-		args[0].SQL, args[0].SQL, args[0].SQL)
+	// args[0].SQL is a JSON path like '$.name' for FieldRef args. We need
+	// json_extract for the ELSE branch so length operates on the actual value,
+	// not the path literal.
+	sql := jsonLengthSQL("file_meta.frontmatter", args[0].SQL)
 	var params []any
 	params = append(params, args[0].Params...)
 	params = append(params, args[0].Params...)

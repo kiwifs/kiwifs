@@ -54,6 +54,10 @@ func (h *Handlers) ExportDocument(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
 	}
+	req.Path, err = docexport.CleanInputPath(h.root, req.Path)
+	if err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 
 	// Create exporter registry.
 	provider := docexport.NewStorageProvider(h.store, h.root)

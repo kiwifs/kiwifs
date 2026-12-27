@@ -48,9 +48,10 @@ func listFromGit(ctx context.Context, root string, limit int) ([]Page, error) {
 	if fetchLimit > 500 {
 		fetchLimit = 500
 	}
+	// The fields are separated by %x1f, not "|": an author name can contain "|".
 	args := []string{
 		"log",
-		"--pretty=format:COMMIT:%H|%aI|%an|%s",
+		"--pretty=format:COMMIT:%H%x1f%aI%x1f%an%x1f%s",
 		"--name-status",
 		"-n", strconv.Itoa(fetchLimit),
 		"--",
@@ -83,7 +84,7 @@ func parseGitRecent(output string, limit int) []Page {
 			continue
 		}
 		if strings.HasPrefix(line, "COMMIT:") {
-			parts := strings.SplitN(line[7:], "|", 4)
+			parts := strings.SplitN(line[7:], "\x1f", 4)
 			if len(parts) < 4 {
 				continue
 			}

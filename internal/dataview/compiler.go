@@ -22,6 +22,19 @@ func CompileSQLWithIndexer(plan *QueryPlan, indexer *AutoIndexer) (string, []any
 	return c.compile()
 }
 
+// CompileWhere compiles a standalone DQL WHERE expression over file_meta at
+// page grain into SQL with bound parameters. Callers must use the returned
+// SQL rather than the input text: only the compiled form is safe to splice
+// into a query.
+func CompileWhere(input string) (string, []any, error) {
+	expr, err := ParseExpr(input)
+	if err != nil {
+		return "", nil, err
+	}
+	c := &compiler{plan: &QueryPlan{}}
+	return c.compileExpr(expr)
+}
+
 type compiler struct {
 	plan    *QueryPlan
 	params  []any
@@ -116,6 +129,15 @@ func (c *compiler) compile() (string, []any, error) {
 	}
 }
 
+// Folder names are literal prefixes. Keep LIKE's case handling without
+// treating user-supplied underscores and percent signs as wildcards.
+var sourceEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func (c *compiler) sourcePrefix() string {
+	c.params = append(c.params, sourceEscaper.Replace(c.plan.From))
+	return c.pathColumn() + " LIKE ? || '%' ESCAPE '!'"
+}
+
 func (c *compiler) compileTask() (string, []any, error) {
 	var sb strings.Builder
 	sb.WriteString("SELECT file_meta.path, file_meta.tasks FROM file_meta")
@@ -125,8 +147,7 @@ func (c *compiler) compileTask() (string, []any, error) {
 	conditions = append(conditions, "json_array_length(file_meta.tasks) > 0")
 
 	if c.plan.From != "" {
-		conditions = append(conditions, "file_meta.path LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	for _, tf := range c.plan.FromTags {
@@ -301,15 +322,14 @@ func (c *compiler) writeWhere(sb *strings.Builder) error {
 	}
 
 	if c.plan.From != "" {
-		conditions = append(conditions, c.pathColumn()+" LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	if c.plan.Flatten != "" {
 		conditions = append(conditions,
 			fmt.Sprintf("json_type(%s, '$.%s') = 'array'", c.jsonBase(), c.plan.Flatten))
 		if c.usesFlattenSubfields() {
-			conditions = append(conditions, "json_type(_flat.value) = 'object'")
+			conditions = append(conditions, "_flat.type = 'object'")
 		}
 	}
 
@@ -388,7 +408,7 @@ func (c *compiler) fieldSpecToSQL(fs FieldSpec) (string, []any, error) {
 }
 
 func (c *compiler) flattenFieldSQL(field string) (string, bool) {
-	if c.plan == nil || c.plan.Flatten == "" {
+	if c.rollupAlias != "" || c.plan == nil || c.plan.Flatten == "" {
 		return "", false
 	}
 	flat := c.plan.Flatten
@@ -412,7 +432,7 @@ func (c *compiler) usesFlattenSubfields() bool {
 	}
 	prefix := c.plan.Flatten + "."
 	for _, fs := range c.plan.Fields {
-		if strings.HasPrefix(fs.Expr, prefix) {
+		if strings.HasPrefix(fs.Expr, prefix) || (fs.Parsed != nil && exprUsesFlattenSubfield(fs.Parsed, prefix)) {
 			return true
 		}
 	}
@@ -442,6 +462,9 @@ func exprUsesFlattenSubfield(expr Expr, prefix string) bool {
 	case *UnaryExpr:
 		return exprUsesFlattenSubfield(e.Expr, prefix)
 	case *FuncCall:
+		if strings.EqualFold(e.Name, "rollup") {
+			return false
+		}
 		for _, arg := range e.Args {
 			if exprUsesFlattenSubfield(arg, prefix) {
 				return true
@@ -624,33 +647,135 @@ func (c *compiler) compileLiteral(e *Literal) (string, []any, error) {
 	return "?", []any{e.Value}, nil
 }
 
-func (c *compiler) compileFuncCall(e *FuncCall) (string, []any, error) {
-	fn, ok := funcRegistry[strings.ToLower(e.Name)]
-	if !ok {
-		return "", nil, fmt.Errorf("unknown function %q", e.Name)
-	}
+type fieldTargetKind int
 
+const (
+	fieldTargetDocPath fieldTargetKind = iota
+	fieldTargetRecordFallback
+	fieldTargetFlattenValue
+	fieldTargetScalar
+)
+
+type fieldTarget struct {
+	kind      fieldTargetKind
+	doc       string
+	path      string
+	fallback  string
+	scalarSQL string
+}
+
+// resolveFieldTarget maps a field reference used by JSON-aware functions
+// (contains, length) to its underlying JSON document/path or scalar column,
+// preserving the same implicit, FLATTEN, rollup, and record/page rules as
+// resolveFieldSQL.
+func (c *compiler) resolveFieldTarget(field string) (fieldTarget, error) {
+	if sql, isImplicit := c.resolveImplicit(field); isImplicit {
+		return fieldTarget{kind: fieldTargetScalar, scalarSQL: sql}, nil
+	}
+	if c.rollupAlias == "" && c.plan != nil && c.plan.Flatten != "" {
+		flat := c.plan.Flatten
+		if field == flat {
+			return fieldTarget{kind: fieldTargetFlattenValue}, nil
+		}
+		if sub, ok := strings.CutPrefix(field, flat+"."); ok {
+			if err := validateFieldPath(sub); err != nil {
+				return fieldTarget{}, err
+			}
+			return fieldTarget{
+				kind: fieldTargetDocPath,
+				doc:  "_flat.value",
+				path: fmt.Sprintf("'$.%s'", sub),
+			}, nil
+		}
+	}
+	if err := validateFieldPath(field); err != nil {
+		return fieldTarget{}, err
+	}
+	if c.rollupAlias != "" {
+		return fieldTarget{
+			kind: fieldTargetDocPath,
+			doc:  c.jsonBase(),
+			path: fmt.Sprintf("'$.%s'", field),
+		}, nil
+	}
+	if c.records() {
+		if sub, ok := strings.CutPrefix(field, "record."); ok {
+			if err := validateFieldPath(sub); err != nil {
+				return fieldTarget{}, err
+			}
+			return fieldTarget{
+				kind: fieldTargetDocPath,
+				doc:  c.recordTable() + ".json",
+				path: fmt.Sprintf("'$.%s'", sub),
+			}, nil
+		}
+		if sub, ok := strings.CutPrefix(field, "page."); ok {
+			if err := validateFieldPath(sub); err != nil {
+				return fieldTarget{}, err
+			}
+			return fieldTarget{
+				kind: fieldTargetDocPath,
+				doc:  "file_meta.frontmatter",
+				path: fmt.Sprintf("'$.%s'", sub),
+			}, nil
+		}
+		return fieldTarget{
+			kind:     fieldTargetRecordFallback,
+			doc:      c.recordTable() + ".json",
+			path:     fmt.Sprintf("'$.%s'", field),
+			fallback: "file_meta.frontmatter",
+		}, nil
+	}
+	return fieldTarget{
+		kind: fieldTargetDocPath,
+		doc:  "file_meta.frontmatter",
+		path: fmt.Sprintf("'$.%s'", field),
+	}, nil
+}
+
+func isRollupExpr(expr Expr) bool {
+	fc, ok := expr.(*FuncCall)
+	return ok && strings.EqualFold(fc.Name, "rollup")
+}
+
+func isScalarExpr(expr Expr) bool {
+	switch e := expr.(type) {
+	case *Literal, *BinaryExpr, *UnaryExpr, *BetweenExpr, *IsNullExpr:
+		return true
+	case *FuncCall:
+		switch strings.ToLower(e.Name) {
+		case "rollup", "choice", "default":
+			return false
+		default:
+			return true
+		}
+	default:
+		return false
+	}
+}
+
+func (c *compiler) compileFuncCall(e *FuncCall) (string, []any, error) {
 	nameLower := strings.ToLower(e.Name)
-	if nameLower == "rollup" {
+	switch nameLower {
+	case "rollup":
 		cArgs, err := c.compileRollupArgs(e)
 		if err != nil {
 			return "", nil, err
 		}
-		return fn(cArgs)
+		return compileRollupForSource(cArgs, c.pathColumn())
+	case "contains":
+		return c.compileContainsCall(e)
+	case "length":
+		return c.compileLengthCall(e)
+	}
+
+	fn, ok := funcRegistry[nameLower]
+	if !ok {
+		return "", nil, fmt.Errorf("unknown function %q", e.Name)
 	}
 
 	cArgs := make([]compiledArg, len(e.Args))
 	for i, arg := range e.Args {
-		if (nameLower == "contains" || nameLower == "length") && i == 0 {
-			if fr, ok := arg.(*FieldRef); ok {
-				if err := validateFieldPath(fr.Path); err != nil {
-					return "", nil, err
-				}
-				cArgs[i] = compiledArg{SQL: fmt.Sprintf("'$.%s'", fr.Path)}
-				continue
-			}
-		}
-
 		sql, params, err := c.compileExpr(arg)
 		if err != nil {
 			return "", nil, err
@@ -659,6 +784,112 @@ func (c *compiler) compileFuncCall(e *FuncCall) (string, []any, error) {
 	}
 
 	return fn(cArgs)
+}
+
+func (c *compiler) compileContainsCall(e *FuncCall) (string, []any, error) {
+	if len(e.Args) != 2 {
+		return "", nil, fmt.Errorf("contains() requires 2 arguments")
+	}
+	needleSQL, needleParams, err := c.compileExpr(e.Args[1])
+	if err != nil {
+		return "", nil, err
+	}
+	if fr, ok := e.Args[0].(*FieldRef); ok {
+		target, err := c.resolveFieldTarget(fr.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		switch target.kind {
+		case fieldTargetScalar:
+			return "0", nil, nil
+		case fieldTargetFlattenValue:
+			return fmt.Sprintf(
+				"CASE WHEN _flat.type = 'array' THEN EXISTS (SELECT 1 FROM json_each(_flat.value) AS _je WHERE _je.value = %s) ELSE 0 END",
+				needleSQL,
+			), needleParams, nil
+		case fieldTargetRecordFallback:
+			var params []any
+			params = append(params, needleParams...)
+			params = append(params, needleParams...)
+			return fmt.Sprintf(
+				"CASE WHEN json_type(%s, %s) IS NOT NULL THEN %s ELSE %s END",
+				target.doc, target.path,
+				jsonContainsSQL(target.doc, target.path, needleSQL),
+				jsonContainsSQL(target.fallback, target.path, needleSQL),
+			), params, nil
+		default:
+			return jsonContainsSQL(target.doc, target.path, needleSQL), needleParams, nil
+		}
+	}
+
+	valSQL, valParams, err := c.compileExpr(e.Args[0])
+	if err != nil {
+		return "", nil, err
+	}
+	if isRollupExpr(e.Args[0]) {
+		var params []any
+		params = append(params, valParams...)
+		params = append(params, needleParams...)
+		return fmt.Sprintf("EXISTS (SELECT 1 FROM json_each(%s) AS _je WHERE _je.value = %s)", valSQL, needleSQL), params, nil
+	}
+	if isScalarExpr(e.Args[0]) {
+		return "0", nil, nil
+	}
+	var params []any
+	for range 4 {
+		params = append(params, valParams...)
+	}
+	params = append(params, needleParams...)
+	return fmt.Sprintf(
+		"CASE WHEN typeof(%s) = 'text' AND json_valid(%s) AND json_type(%s) = 'array' THEN EXISTS (SELECT 1 FROM json_each(%s) AS _je WHERE _je.value = %s) ELSE 0 END",
+		valSQL, valSQL, valSQL, valSQL, needleSQL,
+	), params, nil
+}
+
+func (c *compiler) compileLengthCall(e *FuncCall) (string, []any, error) {
+	if len(e.Args) != 1 {
+		return "", nil, fmt.Errorf("length() requires 1 argument")
+	}
+	if fr, ok := e.Args[0].(*FieldRef); ok {
+		target, err := c.resolveFieldTarget(fr.Path)
+		if err != nil {
+			return "", nil, err
+		}
+		switch target.kind {
+		case fieldTargetScalar:
+			return fmt.Sprintf("length(%s)", target.scalarSQL), nil, nil
+		case fieldTargetFlattenValue:
+			return "CASE _flat.type WHEN 'array' THEN json_array_length(_flat.value) ELSE length(_flat.value) END", nil, nil
+		case fieldTargetRecordFallback:
+			return fmt.Sprintf(
+				"CASE WHEN json_type(%s, %s) IS NOT NULL THEN %s ELSE %s END",
+				target.doc, target.path,
+				jsonLengthSQL(target.doc, target.path),
+				jsonLengthSQL(target.fallback, target.path),
+			), nil, nil
+		default:
+			return jsonLengthSQL(target.doc, target.path), nil, nil
+		}
+	}
+
+	valSQL, valParams, err := c.compileExpr(e.Args[0])
+	if err != nil {
+		return "", nil, err
+	}
+	if isRollupExpr(e.Args[0]) {
+		return fmt.Sprintf("json_array_length(%s)", valSQL), valParams, nil
+	}
+	if isScalarExpr(e.Args[0]) {
+		return fmt.Sprintf("length(%s)", valSQL), valParams, nil
+	}
+	var params []any
+	for range 5 {
+		params = append(params, valParams...)
+	}
+	return fmt.Sprintf(
+		"CASE WHEN typeof(%s) = 'text' AND json_valid(%s) AND json_type(%s) = 'array' THEN json_array_length(%s) ELSE length(%s) END",
+		valSQL, valSQL, valSQL, valSQL, valSQL,
+	), params, nil
 }
 
 // compileRollupArgs prepares rollup()'s two arguments, neither of which

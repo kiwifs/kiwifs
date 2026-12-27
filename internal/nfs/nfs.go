@@ -394,7 +394,15 @@ func (fs *kiwiFS) Rename(oldpath, newpath string) error {
 	return fs.pipe.RenameDirPOSIX(context.Background(), oldpath, newpath, "nfs")
 }
 
+// safePath resolves a path whose target is opened or listed: wherever its
+// symlinks lead must stay inside root and outside .kiwi/.git.
 func (fs *kiwiFS) safePath(filename string) (string, error) {
+	return storage.ResolveInRoot(fs.root, filepath.ToSlash(filename))
+}
+
+// safeLink is for operations on a symlink itself (lstat, readlink, remove,
+// rename), which do not follow it.
+func (fs *kiwiFS) safeLink(filename string) (string, error) {
 	return storage.GuardPath(fs.root, filepath.ToSlash(filename))
 }
 
@@ -623,7 +631,7 @@ func (fs *kiwiFS) TempFile(dir, prefix string) (billy.File, error) {
 }
 
 func (fs *kiwiFS) Readlink(link string) (string, error) {
-	fullPath, err := fs.safePath(link)
+	fullPath, err := fs.safeLink(link)
 	if err != nil {
 		return "", err
 	}
@@ -635,7 +643,7 @@ func (fs *kiwiFS) Symlink(target, link string) error {
 }
 
 func (fs *kiwiFS) Lstat(filename string) (os.FileInfo, error) {
-	fullPath, err := fs.safePath(filename)
+	fullPath, err := fs.safeLink(filename)
 	if err != nil {
 		return nil, err
 	}

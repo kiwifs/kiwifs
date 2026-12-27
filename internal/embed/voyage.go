@@ -52,10 +52,14 @@ func NewVoyage(apiKey, model, baseURL string, dims int) (*Voyage, error) {
 
 func (e *Voyage) Dimensions() int { return e.dims }
 
+// voyageMaxBatch is the most inputs one request may carry: Voyage rejects more than 128 inputs per call.
+const voyageMaxBatch = 128
+
 func (e *Voyage) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	if len(texts) == 0 {
-		return nil, nil
-	}
+	return embedInBatches(ctx, texts, voyageMaxBatch, e.embedBatch)
+}
+
+func (e *Voyage) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	body, err := json.Marshal(map[string]any{
 		"model":      e.model,
 		"input":      texts,
@@ -84,9 +88,15 @@ func (e *Voyage) Embed(ctx context.Context, texts []string) ([][]float32, error)
 			Embedding []float32 `json:"embedding"`
 			Index     int       `json:"index"`
 		} `json:"data"`
+		Usage *struct {
+			TotalTokens *int64 `json:"total_tokens"`
+		} `json:"usage"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&parsed); err != nil {
 		return nil, fmt.Errorf("voyage embed: decode: %w", err)
+	}
+	if parsed.Usage != nil && parsed.Usage.TotalTokens != nil {
+		ReportUsage(ctx, *parsed.Usage.TotalTokens)
 	}
 	out := make([][]float32, len(parsed.Data))
 	for _, d := range parsed.Data {

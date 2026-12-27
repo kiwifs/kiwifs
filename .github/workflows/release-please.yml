@@ -250,8 +250,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # docker/build-push-action uploads a .dockerbuild record to the same
+      # run, and download-artifact fails on it.
       - uses: actions/download-artifact@v4
         with:
+          pattern: kiwifs-*
           path: artifacts
 
       - name: Attach binaries to release

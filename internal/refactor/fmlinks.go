@@ -107,26 +107,51 @@ func typedRef(content []byte, n *yaml.Node, at int) (linkRef, bool) {
 	if strings.HasPrefix(inner, "[[") && strings.HasSuffix(inner, "]]") {
 		inner, lo = inner[2:len(inner)-2], 2
 	}
-	if i := strings.IndexAny(inner, "|#"); i >= 0 {
-		inner = inner[:i]
+	targetEnd := len(inner)
+	if sep := strings.IndexByte(inner, '|'); sep >= 0 {
+		targetEnd = sep
+		if sep > 0 && inner[sep-1] == '\\' {
+			targetEnd = sep - 1
+		}
 	}
-	lead := len(inner) - len(strings.TrimLeft(inner, " \t"))
-	page := strings.TrimSpace(inner)
+	target := inner[:targetEnd]
+	frag, hasFrag := "", false
+	if h := strings.IndexByte(target, '#'); h >= 0 {
+		frag, hasFrag = target[h+1:], true
+		target = target[:h]
+	}
+	lead := len(target) - len(strings.TrimLeft(target, " \t"))
+	page := strings.TrimSpace(target)
 	if page == "" || schemeRe.MatchString(page) {
 		return linkRef{}, false
 	}
 	s := start + lo + lead
-	return linkRef{Kind: kindWiki, Start: s, End: s + len(page), FragEnd: s + len(page), Path: page, Typed: true}, true
+	ref := linkRef{Kind: kindWiki, Start: s, End: s + len(page), Path: page, Typed: true}
+	ref.FragEnd = ref.End
+	if hasFrag {
+		ref.Frag = strings.TrimSpace(frag)
+		ref.FragEnd = start + lo + targetEnd
+	}
+	return ref, true
 }
 
 // unfixed is a typed reference the planner can resolve but not rewrite.
 func unfixed(n *yaml.Node) linkRef {
-	page := strings.TrimSpace(n.Value)
-	if strings.HasPrefix(page, "[[") && strings.HasSuffix(page, "]]") {
-		page = page[2 : len(page)-2]
+	inner := strings.TrimSpace(n.Value)
+	if strings.HasPrefix(inner, "[[") && strings.HasSuffix(inner, "]]") {
+		inner = inner[2 : len(inner)-2]
 	}
-	if i := strings.IndexAny(page, "|#"); i >= 0 {
-		page = page[:i]
+	if sep := strings.IndexByte(inner, '|'); sep >= 0 {
+		if sep > 0 && inner[sep-1] == '\\' {
+			inner = inner[:sep-1]
+		} else {
+			inner = inner[:sep]
+		}
 	}
-	return linkRef{Kind: kindWiki, Start: -1, End: -1, Path: strings.TrimSpace(page), Typed: true, Unsplicable: true, Line: n.Line + 1}
+	frag := ""
+	if h := strings.IndexByte(inner, '#'); h >= 0 {
+		frag = strings.TrimSpace(inner[h+1:])
+		inner = inner[:h]
+	}
+	return linkRef{Kind: kindWiki, Start: -1, End: -1, Path: strings.TrimSpace(inner), Frag: frag, Typed: true, Unsplicable: true, Line: n.Line + 1}
 }

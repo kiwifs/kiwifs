@@ -45,7 +45,7 @@ func (h *Handlers) BrokenLinks(c echo.Context) error {
 		if strings.HasSuffix(target, "\\") {
 			continue
 		}
-		match := fuzzyMatch(c.Request().Context(), h.store, target)
+		match := fuzzyMatch(c.Request().Context(), h.store, strings.TrimSpace(strings.SplitN(target, "#", 2)[0]))
 		broken = append(broken, brokenLinkEntry{
 			Source: issue.Path,
 			Target: target,
@@ -151,6 +151,8 @@ func (h *Handlers) FixBrokenLinks(c echo.Context) error {
 		if strings.HasSuffix(target, "\\") {
 			continue
 		}
+		target, _, _ = strings.Cut(target, "#")
+		target = strings.TrimSpace(target)
 		match := fuzzyMatch(ctx, h.store, target)
 		if match == "" {
 			continue

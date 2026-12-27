@@ -551,11 +551,13 @@ function PreviewPane({ type, template, values }: { type: "css" | "svg"; template
   }
 
   if (type === "svg") {
+    // An <img> renders the SVG without running scripts or event handlers in
+    // it; as a standalone document it needs the SVG namespace declared.
+    const svg = /<svg\b[^>]*\bxmlns=/.test(rendered) ? rendered : rendered.replace(/<svg\b/, '<svg xmlns="http://www.w3.org/2000/svg"');
     return (
-      <div
-        className="kiwi-playground-preview flex items-center justify-center"
-        dangerouslySetInnerHTML={{ __html: rendered }}
-      />
+      <div className="kiwi-playground-preview flex items-center justify-center">
+        <img alt="" className="max-w-full" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`} />
+      </div>
     );
   }
 

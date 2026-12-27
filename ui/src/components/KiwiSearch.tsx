@@ -11,6 +11,7 @@ import {
 import { api, type MetaFilter, type SemanticResult, type TreeEntry } from "@kw/lib/api";
 import { titleize } from "@kw/lib/paths";
 import { cn } from "@kw/lib/cn";
+import { snippetParts } from "@kw/lib/snippet";
 
 const RECENT_KEY = "kiwi:recent-searches";
 const MAX_RECENT = 8;
@@ -366,10 +367,11 @@ export function KiwiSearch({ open, onOpenChange, onSelect, tree, initialQuery }:
                 {r.path}
               </div>
               {r.snippet && (
-                <div
-                  className="kiwi-search-snippet text-xs text-muted-foreground mt-0.5 line-clamp-2"
-                  dangerouslySetInnerHTML={{ __html: r.snippet }}
-                />
+                <div className="kiwi-search-snippet text-xs text-muted-foreground mt-0.5 line-clamp-2">
+                  {snippetParts(r.snippet).map((part, i) =>
+                    part.mark ? <mark key={i}>{part.text}</mark> : <span key={i}>{part.text}</span>,
+                  )}
+                </div>
               )}
             </div>
           </CommandItem>

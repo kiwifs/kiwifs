@@ -40,3 +40,13 @@ func ReportUsage(ctx context.Context, inputTokens int64) {
 	u.tokens.Add(inputTokens)
 	u.reported.Store(true)
 }
+
+// parseTokenCount converts a JSON numeric token count (which may serialize as
+// an integer or a whole float such as 6.0 in protobuf/OpenAPI responses) into a
+// non-negative int64.
+func parseTokenCount(v *float64) (int64, bool) {
+	if v == nil || *v < 0 {
+		return 0, false
+	}
+	return int64(*v), true
+}
