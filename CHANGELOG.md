@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.21.5](https://github.com/kiwifs/kiwifs/compare/v0.21.4...v0.21.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **mcp:** require the proxy's API key from callers of mcp --remote --http ([#685](https://github.com/kiwifs/kiwifs/issues/685)) ([1835ea4](https://github.com/kiwifs/kiwifs/commit/1835ea4574c2d51a7d1cd29a45d1d300e28f8ace))
+* **pipeline:** reject If-Match writes to files that no longer exist ([#682](https://github.com/kiwifs/kiwifs/issues/682)) ([1b6ae6b](https://github.com/kiwifs/kiwifs/commit/1b6ae6b471be5ec954f26313e4b9616e7d1dfa4d))
+
 ## [0.21.4](https://github.com/kiwifs/kiwifs/compare/v0.21.3...v0.21.4) (2026-12-27)
 
 
