@@ -31,6 +31,7 @@ func (p *Pipeline) TrashEnabled() bool {
 // Indexes and subscribers see a delete; the event carries trashed=true and
 // the restore id.
 func (p *Pipeline) MoveToTrash(ctx context.Context, path, actor string) (trash.Item, error) {
+	path = cleanPath(path)
 	if p.Trash == nil {
 		return trash.Item{}, ErrTrashDisabled
 	}
@@ -84,6 +85,7 @@ func (p *Pipeline) MoveToTrash(ctx context.Context, path, actor string) (trash.I
 // empty ones can be deleted and they carry nothing to restore. The returned
 // item is nil when nothing went to the trash.
 func (p *Pipeline) DeleteOrTrash(ctx context.Context, path, actor string, permanent bool) (*trash.Item, error) {
+	path = cleanPath(path)
 	if p.TrashEnabled() && !permanent {
 		item, err := p.MoveToTrash(ctx, path, actor)
 		if err == nil {

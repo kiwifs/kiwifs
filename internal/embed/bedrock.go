@@ -64,7 +64,7 @@ func (e *Bedrock) Embed(ctx context.Context, texts []string) ([][]float32, error
 	}
 	// Cohere-on-Bedrock supports batch; Titan does not.
 	if len(e.model) >= 6 && e.model[:6] == "cohere" {
-		return e.embedCohereBatch(ctx, texts)
+		return embedInBatches(ctx, texts, cohereMaxBatch, e.embedCohereBatch)
 	}
 	out := make([][]float32, len(texts))
 	var totalTokens int64

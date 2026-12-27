@@ -200,12 +200,17 @@ func TestConvertWikiLinksSkipsCodeBlocks(t *testing.T) {
 }
 
 func TestConvertWikiLinksWithAnchors(t *testing.T) {
-	idx := buildMkdocsWikiIndex([]string{"pages/hello.md", "guides/setup.md"})
+	idx := buildMkdocsWikiIndex([]string{"pages/hello.md", "guides/setup.md", "space:Home/Specs.md"})
 	tests := []struct {
 		name  string
 		input string
 		want  string
 	}{
+		{
+			name:  "only the escaped path points to a local page",
+			input: "[[space:Home/Specs#Disk|remote]] [[/space:Home/Specs#Disk|local]]",
+			want:  "[[space:Home/Specs#Disk|remote]] [local](../space:Home/Specs.md#Disk)",
+		},
 		{
 			name:  "anchor preserved",
 			input: "See [[hello#intro]].",

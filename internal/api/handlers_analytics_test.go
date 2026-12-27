@@ -108,6 +108,31 @@ func TestAnalyticsScopeFiltering(t *testing.T) {
 	}
 }
 
+func TestAnalyticsScopeIsLiteralPrefix(t *testing.T) {
+	s, _ := buildSQLiteTestServer(t)
+
+	mustPutFile(t, s, "team_a/one.md", "# One\n")
+	mustPutFile(t, s, "teamXa/two.md", "# Two\n")
+	mustPutFile(t, s, "teamXa/three.md", "# Three\n")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/kiwi/analytics?scope=team_a/", nil)
+	rec := httptest.NewRecorder()
+	s.echo.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /analytics?scope=team_a/: %d %s", rec.Code, rec.Body.String())
+	}
+	var resp AnalyticsResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	if resp.TotalPages != 1 {
+		t.Fatalf("scope team_a/ counted %d pages, want 1", resp.TotalPages)
+	}
+	if got := resp.Health.NoFrontmatter.Count; got != 1 {
+		t.Fatalf("scope team_a/ counted %d pages without frontmatter, want 1", got)
+	}
+}
+
 func TestAnalyticsEmptyKB(t *testing.T) {
 	s, _ := buildSQLiteTestServer(t)
 

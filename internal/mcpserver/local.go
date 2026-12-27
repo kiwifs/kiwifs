@@ -814,6 +814,9 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 	if !ok {
 		return nil, fmt.Errorf("aggregate requires sqlite search backend")
 	}
+	if groupBy == "" || !dataview.ValidFieldName(groupBy) {
+		return nil, fmt.Errorf("invalid group_by field %q", groupBy)
+	}
 
 	calcs, err := parseCalcSpecsLocal(calc)
 	if err != nil {
@@ -841,11 +844,16 @@ func (b *LocalBackend) Aggregate(ctx context.Context, groupBy, calc, where, path
 	var conditions []string
 	var args []any
 	if pathPrefix != "" {
-		conditions = append(conditions, "path LIKE ? || '%'")
-		args = append(args, pathPrefix)
+		conditions = append(conditions, `path LIKE ? ESCAPE '\'`)
+		args = append(args, search.LikePrefix(pathPrefix))
 	}
 	if where != "" {
-		conditions = append(conditions, where)
+		whereSQL, whereArgs, err := dataview.CompileWhere(where)
+		if err != nil {
+			return nil, fmt.Errorf("invalid where expression: %w", err)
+		}
+		conditions = append(conditions, "("+whereSQL+")")
+		args = append(args, whereArgs...)
 	}
 	if len(conditions) > 0 {
 		sb.WriteString(" WHERE " + strings.Join(conditions, " AND "))
@@ -910,7 +918,12 @@ func parseCalcSpecsLocal(raw string) ([]localCalcSpec, error) {
 			continue
 		}
 		fn, field, ok := strings.Cut(p, ":")
-		if !ok || field == "" {
+		if !ok || field == "" || !dataview.ValidFieldName(field) {
+			return nil, fmt.Errorf("invalid calc %q", p)
+		}
+		switch fn {
+		case "avg", "sum", "min", "max":
+		default:
 			return nil, fmt.Errorf("invalid calc %q", p)
 		}
 		specs = append(specs, localCalcSpec{fn: fn, field: field})
@@ -1103,8 +1116,8 @@ func buildLocalAnalytics(ctx context.Context, sq *search.SQLite, sched *janitor.
 	scopeSQL := ""
 	var scopeArgs []any
 	if scope != "" {
-		scopeSQL = " WHERE path LIKE ? || '%'"
-		scopeArgs = append(scopeArgs, scope)
+		scopeSQL = ` WHERE path LIKE ? ESCAPE '\'`
+		scopeArgs = append(scopeArgs, search.LikePrefix(scope))
 	}
 
 	var totalWordsNull *float64
@@ -1152,13 +1165,13 @@ func buildLocalAnalytics(ctx context.Context, sq *search.SQLite, sched *janitor.
 		}
 	}
 
-	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL`
+	nfSQL := `SELECT COUNT(*) FROM file_meta WHERE (json_extract(frontmatter, '$._has_frontmatter') = 0 OR json_extract(frontmatter, '$._has_frontmatter') IS NULL)`
 	if scope != "" {
-		nfSQL += ` AND path LIKE ? || '%'`
+		nfSQL += ` AND path LIKE ? ESCAPE '\'`
 	}
 	var nfCount int
 	if scope != "" {
-		_ = db.QueryRowContext(ctx, nfSQL, scope).Scan(&nfCount)
+		_ = db.QueryRowContext(ctx, nfSQL, search.LikePrefix(scope)).Scan(&nfCount)
 	} else {
 		_ = db.QueryRowContext(ctx, nfSQL).Scan(&nfCount)
 	}

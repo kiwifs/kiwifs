@@ -52,10 +52,14 @@ func NewVoyage(apiKey, model, baseURL string, dims int) (*Voyage, error) {
 
 func (e *Voyage) Dimensions() int { return e.dims }
 
+// voyageMaxBatch is the most inputs one request may carry: Voyage rejects more than 128 inputs per call.
+const voyageMaxBatch = 128
+
 func (e *Voyage) Embed(ctx context.Context, texts []string) ([][]float32, error) {
-	if len(texts) == 0 {
-		return nil, nil
-	}
+	return embedInBatches(ctx, texts, voyageMaxBatch, e.embedBatch)
+}
+
+func (e *Voyage) embedBatch(ctx context.Context, texts []string) ([][]float32, error) {
 	body, err := json.Marshal(map[string]any{
 		"model":      e.model,
 		"input":      texts,

@@ -1,5 +1,65 @@
 # Changelog
 
+## [0.21.3](https://github.com/kiwifs/kiwifs/compare/v0.21.2...v0.21.3) (2026-12-25)
+
+
+### Bug Fixes
+
+* **auth:** lock perspace spaces that have no applicable keys and keep auth flags across SIGHUP reloads ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **docexport:** never load a Marp config file from the knowledge base ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **importer:** stop MySQL import from honouring allowAllFiles in caller DSNs ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **mcp:** confine import paths to the root when serving MCP over HTTP ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **query:** compile aggregate where filters instead of splicing raw SQL ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+* **s3:** authorize the X-Amz-Copy-Source bucket, not just the destination ([b498b2f](https://github.com/kiwifs/kiwifs/commit/b498b2f5913d0641bb2752f68a658a65ef9b7144))
+
+## [0.21.2](https://github.com/kiwifs/kiwifs/compare/v0.21.1...v0.21.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **api:** return 404 instead of 500 when reading a directory as a file ([#663](https://github.com/kiwifs/kiwifs/issues/663)) ([6ec2a13](https://github.com/kiwifs/kiwifs/commit/6ec2a139043b2c37b08bffeb56f372cedc474a31))
+* **dql:** preserve table columns across pipes and line breaks ([#671](https://github.com/kiwifs/kiwifs/issues/671)) ([e67e9c2](https://github.com/kiwifs/kiwifs/commit/e67e9c2e25c871d44ac4d474e607cc2aa886639f))
+* **dql:** treat folder prefixes as literal paths ([#667](https://github.com/kiwifs/kiwifs/issues/667)) ([da1f76f](https://github.com/kiwifs/kiwifs/commit/da1f76fe81dc426d885e6fdc1d8d1a5f5bc7e280))
+* **embed:** split large documents into provider-sized embedding requests ([#658](https://github.com/kiwifs/kiwifs/issues/658)) ([e6bc01e](https://github.com/kiwifs/kiwifs/commit/e6bc01ec23fc6809a8189f1ec82273a463750033))
+* **exporter:** preserve nested YAML fields in CSV exports ([#665](https://github.com/kiwifs/kiwifs/issues/665)) ([dfa99c2](https://github.com/kiwifs/kiwifs/commit/dfa99c26cca90fbfe6fb60da740ed36a1b0b01fd))
+* **lint:** name the frontmatter key in YAML errors and document the write lint gate ([#661](https://github.com/kiwifs/kiwifs/issues/661)) ([fdf8949](https://github.com/kiwifs/kiwifs/commit/fdf89494a9875284a0dadef9f11b27c67cb76633))
+* **lint:** report the real file line for frontmatter YAML errors ([#659](https://github.com/kiwifs/kiwifs/issues/659)) ([7bba55f](https://github.com/kiwifs/kiwifs/commit/7bba55f20452547ece93bd6c06f7e956f614f375))
+* **markdown:** prefer exact headings in hierarchical lookups ([#669](https://github.com/kiwifs/kiwifs/issues/669)) ([0205513](https://github.com/kiwifs/kiwifs/commit/0205513184678be892f6133bbc8e39f85908ef93))
+* **search:** match path prefixes literally in scoped queries ([#672](https://github.com/kiwifs/kiwifs/issues/672)) ([e1dd4b4](https://github.com/kiwifs/kiwifs/commit/e1dd4b491af1a71d79aa5b7eec372be92305762b))
+* **ui:** preserve the active space in Markdown link URLs ([#666](https://github.com/kiwifs/kiwifs/issues/666)) ([013b924](https://github.com/kiwifs/kiwifs/commit/013b924e2acacd38d51f082a6842b6813add301a))
+
+
+### Performance Improvements
+
+* **markdown:** assemble section content once per heading ([#670](https://github.com/kiwifs/kiwifs/issues/670)) ([ab0bdde](https://github.com/kiwifs/kiwifs/commit/ab0bdde3f15116305610988bd9291a9be2590993))
+
+## [0.21.1](https://github.com/kiwifs/kiwifs/compare/v0.21.0...v0.21.1) (2026-12-18)
+
+
+### Bug Fixes
+
+* **api:** add ETag, If-None-Match and Cache-Control to GET /tree ([#649](https://github.com/kiwifs/kiwifs/issues/649)) ([3f37541](https://github.com/kiwifs/kiwifs/commit/3f37541654347ca2e016d94c2ec6c53dbaad79b2))
+* **api:** keep actors that contain | in changes, timeline, recent pages and velocity ([#633](https://github.com/kiwifs/kiwifs/issues/633)) ([51df680](https://github.com/kiwifs/kiwifs/commit/51df68014112f828a344ef8ce40f325f86ffc545))
+* **claims:** preserve active claims across swap, chain, and self renames ([#643](https://github.com/kiwifs/kiwifs/issues/643)) ([940d3bb](https://github.com/kiwifs/kiwifs/commit/940d3bb77a25ed4588a92624626a16473aa78369))
+* **dataview:** resolve contains/length and rollup across records, flatten, and expressions ([#642](https://github.com/kiwifs/kiwifs/issues/642)) ([de5bcfd](https://github.com/kiwifs/kiwifs/commit/de5bcfdd913c16fbe073622ccb9799995375e432))
+* **draft:** prevent merge data loss, prune orphaned branches, and escape remote draft URLs ([#646](https://github.com/kiwifs/kiwifs/issues/646)) ([78cf1d1](https://github.com/kiwifs/kiwifs/commit/78cf1d12a20bb20ceac991648aa2517793d3a257))
+* **exporter:** collect full CSV columns, enforce PathPrefix boundaries, propagate write errors, and stop early at Limit ([#635](https://github.com/kiwifs/kiwifs/issues/635)) ([18bc13f](https://github.com/kiwifs/kiwifs/commit/18bc13fd98ae3385d03cf8bb2b403b4b8160a117))
+* **importer:** copy attachments in obsidian and markdown imports ([#632](https://github.com/kiwifs/kiwifs/issues/632)) ([39cecfd](https://github.com/kiwifs/kiwifs/commit/39cecfd9316c6b8defa50a0bdc6c24f84d9d0e76))
+* **importer:** handle empty, multi-document, and deterministic wrapper YAML imports ([#640](https://github.com/kiwifs/kiwifs/issues/640)) ([4c5d829](https://github.com/kiwifs/kiwifs/commit/4c5d8299b2420a807e801f86cc21da3f6c9c092f))
+* **importer:** skip symlinks and hidden entries when walking import folders ([#637](https://github.com/kiwifs/kiwifs/issues/637)) ([5615b50](https://github.com/kiwifs/kiwifs/commit/5615b5089eef6930a035e543bb234b21e7fe0be5))
+* **jsoncanvas:** reject null arrays and update payloads ([#634](https://github.com/kiwifs/kiwifs/issues/634)) ([466f2ba](https://github.com/kiwifs/kiwifs/commit/466f2baf9467db4123f5909a94a81c8810100928))
+* keep heading anchors in fix-broken and broken-link detection ([#639](https://github.com/kiwifs/kiwifs/issues/639)) ([0b83096](https://github.com/kiwifs/kiwifs/commit/0b83096b58e37af159a62149a8a33826cdde62ff))
+* **memory:** normalize paths, episode prefixes, and numeric YAML IDs in Scan and InjectMergedFrom ([#644](https://github.com/kiwifs/kiwifs/issues/644)) ([6d1c0de](https://github.com/kiwifs/kiwifs/commit/6d1c0dec4acba6b7f4f988fdbdd8832dc8df9afb))
+* **pipeline:** skip byte-identical writes instead of re-committing and re-broadcasting them ([#648](https://github.com/kiwifs/kiwifs/issues/648)) ([3f37541](https://github.com/kiwifs/kiwifs/commit/3f37541654347ca2e016d94c2ec6c53dbaad79b2))
+* **refactor:** fix whitespace code masking, split typed-link fragments/conflicts, and empty-dir pruning ([#645](https://github.com/kiwifs/kiwifs/issues/645)) ([87eab22](https://github.com/kiwifs/kiwifs/commit/87eab224246673118775d0ddda5550389a91b744))
+* **versioning:** commit leading-slash paths and stop one failed path from sinking the async git batch ([#650](https://github.com/kiwifs/kiwifs/issues/650)) ([3f37541](https://github.com/kiwifs/kiwifs/commit/3f37541654347ca2e016d94c2ec6c53dbaad79b2))
+* **views:** fix formula composition, error propagation, and empty list slice ([#638](https://github.com/kiwifs/kiwifs/issues/638)) ([5dce99f](https://github.com/kiwifs/kiwifs/commit/5dce99f4d8179ff7b4fd54e8f3ac039f72451f43))
+
+
+### Performance Improvements
+
+* **api:** cache the file tree between writes ([#655](https://github.com/kiwifs/kiwifs/issues/655)) ([dbf425f](https://github.com/kiwifs/kiwifs/commit/dbf425f1ad9579aaa700a4bbe24a0cdfcc1ed6fb))
+
 ## [0.21.0](https://github.com/kiwifs/kiwifs/compare/v0.19.99...v0.21.0) (2026-12-08)
 
 

@@ -35,6 +35,8 @@ import { KiwiControl } from "@kw/components/KiwiControl";
 import { WikiLinkPreview } from "@kw/components/WikiLinkPreview";
 import { ErrorBoundary } from "@kw/components/ErrorBoundary";
 import { decodeHref, dirOf, isCanvasFile, isExcalidrawFile, normalizePath } from "./paths";
+import { getCurrentSpace, getPrimarySpace } from "./api";
+import { buildSpaceLocation } from "./spaceUrl";
 import { pageAssetUrl, useRawUrl } from "./rawUrl";
 import type { FigureWidth } from "./figureLayout";
 import { kiwiSanitizeSchema } from "./kiwiSanitizeSchema";
@@ -87,6 +89,12 @@ export function kiwiRehypePlugins({ autolinkHeadings = true }: RehypeOptions = {
   return plugins;
 }
 
+// A new tab and the wiki-link context menu use the href directly. Resolve the
+// space when the anchor renders, since two spaces can have the same page path.
+function pageHref(path: string): string {
+  return buildSpaceLocation(getCurrentSpace(), path, getPrimarySpace());
+}
+
 export interface ComponentOptions {
   /** The page being rendered; relative links, images and `src=` resolve against it. */
   path: string;
@@ -123,7 +131,7 @@ export function kiwiMarkdownComponents({
         return (
           <WikiLinkPreview path={pagePath}>
             <a
-              href={`/page/${pagePath}${anchor}`}
+              href={pageHref(pagePath) + anchor}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
@@ -153,7 +161,7 @@ export function kiwiMarkdownComponents({
         return (
           <WikiLinkPreview path={`${target}.md`} missing>
             <a
-              href={`/page/${target}.md`}
+              href={pageHref(`${target}.md`)}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
@@ -198,7 +206,7 @@ export function kiwiMarkdownComponents({
         const resolved = normalizePath(joined);
         return (
           <a
-            href={`/page/${resolved}${anchor ? `#${anchor}` : ""}`}
+            href={pageHref(resolved) + (anchor ? `#${anchor}` : "")}
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();

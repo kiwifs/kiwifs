@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -46,12 +47,7 @@ func LintMarkdownWithOptions(content []byte, opts FenceOptions) []LintIssue {
 	} else if fm != nil {
 		var parsed map[string]any
 		if err := yaml.Unmarshal(fm, &parsed); err != nil {
-			issues = append(issues, LintIssue{
-				Rule:     "frontmatter-yaml-invalid",
-				Line:     1,
-				Message:  "YAML parse error in frontmatter: " + err.Error(),
-				Severity: "error",
-			})
+			issues = append(issues, frontmatterYAMLIssue(fm, err))
 		} else {
 			// Rule 2: frontmatter-missing-required
 			issues = append(issues, lintFrontmatterRequired(parsed)...)
@@ -579,4 +575,44 @@ func nodeLineNumber(src []byte, n ast.Node) int {
 
 func itoa(n int) string {
 	return strconv.Itoa(n)
+}
+
+var (
+	yamlErrLine   = regexp.MustCompile(`line (\d+):`)
+	yamlParserErr = regexp.MustCompile(`did not find expected (key|node content|'[-,])`)
+)
+
+// frontmatterErrorLine returns the frontmatter-relative line a YAML error points
+// at, or 0 when the error carries none (yaml.v3 leaves it out for an error on
+// the first line, and for an unknown alias).
+func frontmatterErrorLine(err error) int {
+	if m := yamlErrLine.FindStringSubmatch(err.Error()); m != nil {
+		if n, convErr := strconv.Atoi(m[1]); convErr == nil && n > 0 {
+			if yamlParserErr.MatchString(err.Error()) {
+				n++ // yaml.v3 gives these errors a zero-based line
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+// frontmatterYAMLIssue reports a frontmatter parse error at a line of the
+// whole file (the opening "---" is line 1), naming the key when it can.
+func frontmatterYAMLIssue(fm []byte, err error) LintIssue {
+	fmLine := frontmatterErrorLine(err)
+	key, keyLine := yamlErrorKey(fm, fmLine)
+	if fmLine == 0 {
+		fmLine = max(keyLine, 1)
+	}
+	msg := "YAML parse error in frontmatter: "
+	if key != "" {
+		msg = fmt.Sprintf("YAML parse error in frontmatter at key %q: ", key)
+	}
+	return LintIssue{
+		Rule:     "frontmatter-yaml-invalid",
+		Line:     fmLine + 1,
+		Message:  msg + err.Error(),
+		Severity: "error",
+	}
 }

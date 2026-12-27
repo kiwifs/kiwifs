@@ -698,6 +698,10 @@ provider = "sqlite-vec"          # sqlite-vec | qdrant | pgvector | pinecone | w
 [versioning]
 strategy = "git"                 # git | cow | none
 
+[lint]
+auto_format = true               # normalize markdown on write
+reject_errors = true             # 422 writes with error-severity lint issues (see API.md)
+
 [auth]
 type = "none"                    # none | apikey | perspace | oidc
 ```

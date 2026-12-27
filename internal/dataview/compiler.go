@@ -22,6 +22,19 @@ func CompileSQLWithIndexer(plan *QueryPlan, indexer *AutoIndexer) (string, []any
 	return c.compile()
 }
 
+// CompileWhere compiles a standalone DQL WHERE expression over file_meta at
+// page grain into SQL with bound parameters. Callers must use the returned
+// SQL rather than the input text: only the compiled form is safe to splice
+// into a query.
+func CompileWhere(input string) (string, []any, error) {
+	expr, err := ParseExpr(input)
+	if err != nil {
+		return "", nil, err
+	}
+	c := &compiler{plan: &QueryPlan{}}
+	return c.compileExpr(expr)
+}
+
 type compiler struct {
 	plan    *QueryPlan
 	params  []any
@@ -116,6 +129,15 @@ func (c *compiler) compile() (string, []any, error) {
 	}
 }
 
+// Folder names are literal prefixes. Keep LIKE's case handling without
+// treating user-supplied underscores and percent signs as wildcards.
+var sourceEscaper = strings.NewReplacer("!", "!!", "%", "!%", "_", "!_")
+
+func (c *compiler) sourcePrefix() string {
+	c.params = append(c.params, sourceEscaper.Replace(c.plan.From))
+	return c.pathColumn() + " LIKE ? || '%' ESCAPE '!'"
+}
+
 func (c *compiler) compileTask() (string, []any, error) {
 	var sb strings.Builder
 	sb.WriteString("SELECT file_meta.path, file_meta.tasks FROM file_meta")
@@ -125,8 +147,7 @@ func (c *compiler) compileTask() (string, []any, error) {
 	conditions = append(conditions, "json_array_length(file_meta.tasks) > 0")
 
 	if c.plan.From != "" {
-		conditions = append(conditions, "file_meta.path LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	for _, tf := range c.plan.FromTags {
@@ -301,8 +322,7 @@ func (c *compiler) writeWhere(sb *strings.Builder) error {
 	}
 
 	if c.plan.From != "" {
-		conditions = append(conditions, c.pathColumn()+" LIKE ? || '%'")
-		c.params = append(c.params, c.plan.From)
+		conditions = append(conditions, c.sourcePrefix())
 	}
 
 	if c.plan.Flatten != "" {

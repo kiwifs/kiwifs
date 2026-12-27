@@ -35,8 +35,8 @@ FROM (
 ) sub`
 	args := []any{since, until, since, until}
 	if pathPrefix != "" {
-		sqlQ += ` WHERE path LIKE ?`
-		args = append(args, pathPrefix+"%")
+		sqlQ += ` WHERE path LIKE ? ESCAPE '\'`
+		args = append(args, LikePrefix(pathPrefix))
 	}
 	sqlQ += ` GROUP BY path ORDER BY views DESC, last DESC, path ASC`
 

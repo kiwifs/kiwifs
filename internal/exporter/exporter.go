@@ -187,12 +187,7 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 			}
 
 		case "csv":
-			row := make([]string, len(csvHeaders))
-			row[0] = e.Path
-			for i, col := range csvHeaders[1:] {
-				row[i+1] = flattenValue(getNestedField(fm, col))
-			}
-			if err := csvWriter.Write(row); err != nil {
+			if err := writeCSVRow(csvWriter, e.Path, fm, csvHeaders[1:], false); err != nil {
 				return err
 			}
 		}
@@ -218,13 +213,7 @@ func Export(ctx context.Context, store storage.Storage, searcher search.Searcher
 			if err != nil {
 				break
 			}
-			row := make([]string, len(csvHeaders))
-			row[0] = r.path
-			for i, col := range csvHeaders[1:] {
-				row[i+1] = flattenValue(getNestedField(r.fm, col))
-			}
-			if werr := csvWriter.Write(row); werr != nil {
-				err = werr
+			if err = writeCSVRow(csvWriter, r.path, r.fm, csvHeaders[1:], true); err != nil {
 				break
 			}
 			count++
@@ -314,46 +303,71 @@ func getNestedField(fm map[string]any, key string) any {
 	parts := strings.Split(key, ".")
 	var current any = fm
 	for _, part := range parts {
-		m, ok := current.(map[string]any)
-		if !ok {
+		switch m := current.(type) {
+		case map[string]any:
+			current = m[part]
+		case map[any]any:
+			current = m[part]
+		default:
 			return nil
 		}
-		current = m[part]
 	}
 	return current
 }
 
-func flattenValue(v any) string {
+func writeCSVRow(w *csv.Writer, path string, fm map[string]any, columns []string, auto bool) error {
+	row := make([]string, len(columns)+1)
+	row[0] = path
+	for i, col := range columns {
+		// Detected headers are literal top-level keys, even when they contain dots.
+		v := fm[col]
+		if !auto {
+			v = getNestedField(fm, col)
+		}
+		cell, err := flattenValue(v)
+		if err != nil {
+			return fmt.Errorf("export %s column %q: %w", path, col, err)
+		}
+		row[i+1] = cell
+	}
+	return w.Write(row)
+}
+
+func flattenValue(v any) (string, error) {
 	if v == nil {
-		return ""
+		return "", nil
 	}
 	switch val := v.(type) {
 	case string:
-		return val
+		return val, nil
 	case float64:
 		if val == float64(int64(val)) {
-			return fmt.Sprintf("%d", int64(val))
+			return fmt.Sprintf("%d", int64(val)), nil
 		}
-		return fmt.Sprintf("%g", val)
+		return fmt.Sprintf("%g", val), nil
 	case int:
-		return fmt.Sprintf("%d", val)
+		return fmt.Sprintf("%d", val), nil
 	case int64:
-		return fmt.Sprintf("%d", val)
+		return fmt.Sprintf("%d", val), nil
 	case bool:
 		if val {
-			return "true"
+			return "true", nil
 		}
-		return "false"
+		return "false", nil
 	case []any:
 		parts := make([]string, len(val))
 		for i, item := range val {
-			parts[i] = flattenValue(item)
+			part, err := flattenValue(item)
+			if err != nil {
+				return "", err
+			}
+			parts[i] = part
 		}
-		return strings.Join(parts, ", ")
-	case map[string]any:
-		data, _ := json.Marshal(val)
-		return string(data)
+		return strings.Join(parts, ", "), nil
+	case map[string]any, map[any]any:
+		data, err := json.Marshal(val)
+		return string(data), err
 	default:
-		return fmt.Sprintf("%v", val)
+		return fmt.Sprintf("%v", val), nil
 	}
 }

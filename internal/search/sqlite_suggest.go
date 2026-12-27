@@ -11,8 +11,8 @@ func (s *SQLite) ListPageTitles(ctx context.Context, pathPrefix string) ([]PageT
 	sqlQ := `SELECT path, json_extract(frontmatter, '$.title') FROM file_meta`
 	args := []any{}
 	if pathPrefix != "" {
-		sqlQ += ` WHERE path LIKE ?`
-		args = append(args, pathPrefix+"%")
+		sqlQ += ` WHERE path LIKE ? ESCAPE '\'`
+		args = append(args, LikePrefix(pathPrefix))
 	}
 	sqlQ += ` ORDER BY path`
 

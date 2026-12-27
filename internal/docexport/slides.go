@@ -107,6 +107,16 @@ func (e *SlidesExporter) Export(ctx context.Context, opts ExportOpts) (*ExportRe
 	// Allow local file access for images.
 	args = append(args, "--allow-local-files")
 
+	// Marp CLI looks for marp.config.{js,cjs,mjs,ts}, .marprc* and a
+	// package.json "marp" key in its working directory, which is inside
+	// the knowledge base, and runs the JS ones. Anyone who can write a page
+	// could plant one, so pin it to an empty config of our own.
+	configPath := filepath.Join(tmpDir, "marp.config.json")
+	if err := os.WriteFile(configPath, []byte("{}\n"), 0o600); err != nil {
+		return nil, fmt.Errorf("write marp config: %w", err)
+	}
+	args = append(args, "--config-file", configPath)
+
 	// Execute Marp from the input file's directory so relative image paths work.
 	marpDir := e.root
 	if dir := filepath.Dir(opts.InputPath); dir != "." && dir != "" {

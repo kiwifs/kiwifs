@@ -27,6 +27,7 @@ func (p *Pipeline) PatchFrontmatter(ctx context.Context, path string, fields map
 // force, and the keys this patch changes become manager's. An empty
 // manager patches without taking part in ownership.
 func (p *Pipeline) PatchFrontmatterAs(ctx context.Context, path string, fields map[string]any, ifMatch, actor, manager string, force bool) (Result, error) {
+	path = cleanPath(path)
 	if !storage.IsKnowledgeFile(path) {
 		return Result{}, fmt.Errorf("frontmatter patch requires a markdown file: %s", path)
 	}
