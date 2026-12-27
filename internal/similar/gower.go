@@ -17,6 +17,7 @@ package similar
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -63,11 +64,11 @@ type Contribution struct {
 	B       any  `json:"b,omitempty"`
 }
 
-// Weight returns the effective weight of a field: unset or non-positive
-// weights count as 1 so a profile that lists fields without weighting them
-// gets a plain unweighted mean.
+// Weight returns the effective weight of a field: unset, non-positive, or
+// non-finite weights count as 1 so a profile that lists fields without
+// weighting them gets a plain unweighted mean.
 func (f Field) EffectiveWeight() float64 {
-	if f.Weight <= 0 {
+	if f.Weight <= 0 || math.IsNaN(f.Weight) || math.IsInf(f.Weight, 0) {
 		return 1
 	}
 	return f.Weight
@@ -138,9 +139,14 @@ func Distance(fields []Field, ranges map[string]Range, a, b map[string]any) (dis
 				continue
 			}
 			r := ranges[f.Name]
+			span := r.Max - r.Min
 			switch {
-			case r.Valid:
-				d = math.Abs(an-bn) / (r.Max - r.Min)
+			case r.Valid && !math.IsInf(span, 0) && span > 0:
+				d = math.Abs(an-bn) / span
+			case r.Valid && math.IsInf(span, 0):
+				// Halve both sides so opposite-signed extreme values do not
+				// overflow to +Inf/+Inf = NaN.
+				d = math.Abs(an/2-bn/2) / (r.Max/2 - r.Min/2)
 			case an == bn:
 				d = 0
 			default:
@@ -208,7 +214,11 @@ func toFloat(v any) (float64, bool) {
 		}
 		return n, true
 	case float32:
-		return float64(n), true
+		f := float64(n)
+		if math.IsNaN(f) || math.IsInf(f, 0) {
+			return 0, false
+		}
+		return f, true
 	case int:
 		return float64(n), true
 	case int32:
@@ -258,21 +268,23 @@ func categoricalEqual(a, b any) bool {
 }
 
 func toStringSet(v any) ([]string, bool) {
-	items, ok := v.([]any)
-	if !ok {
-		if ss, isStrs := v.([]string); isStrs {
-			out := append([]string(nil), ss...)
-			sort.Strings(out)
-			return out, true
+	var out []string
+	switch items := v.(type) {
+	case []any:
+		out = make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, canonicalString(item))
 		}
+	case []string:
+		out = make([]string, 0, len(items))
+		for _, item := range items {
+			out = append(out, canonicalString(item))
+		}
+	default:
 		return nil, false
 	}
-	out := make([]string, 0, len(items))
-	for _, item := range items {
-		out = append(out, canonicalString(item))
-	}
 	sort.Strings(out)
-	return out, true
+	return slices.Compact(out), true
 }
 
 func canonicalString(v any) string {
@@ -294,7 +306,7 @@ func canonicalString(v any) string {
 }
 
 func clamp01(f float64) float64 {
-	if f < 0 {
+	if math.IsNaN(f) || f < 0 {
 		return 0
 	}
 	if f > 1 {

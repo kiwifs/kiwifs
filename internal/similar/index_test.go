@@ -450,3 +450,227 @@ func TestExtractVectorNestedAndLiteralKeys(t *testing.T) {
 		t.Errorf("literal dotted key = %v, want literal", got["flat.key"])
 	}
 }
+
+func TestSimilarMatchHyphenatedAndNestedKeys(t *testing.T) {
+	db := setupIndexDB(t)
+	extra := []struct {
+		path string
+		fm   map[string]any
+	}{
+		{"records/a.md", map[string]any{
+			"data-kind": "benchmark",
+			"meta":      map[string]any{"content-type": "tabular", "2026": "v1"},
+			"format":    "csv",
+		}},
+		{"records/b.md", map[string]any{
+			"data-kind": "benchmark",
+			"meta":      map[string]any{"content-type": "tabular", "2026": "v1"},
+			"format":    "parquet",
+		}},
+		{"records/c.md", map[string]any{
+			"data-kind": "benchmark",
+			"meta":      map[string]any{"content-type": "graph", "2026": "v1"},
+			"format":    "csv",
+		}},
+	}
+	for _, p := range extra {
+		fm, _ := json.Marshal(p.fm)
+		if _, err := db.Exec(`INSERT INTO file_meta(path, frontmatter, tasks, updated_at) VALUES (?, ?, '[]', ?)`,
+			p.path, string(fm), "2026-04-24T12:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	idx, err := New(db, []Profile{{
+		Name: "bench",
+		Match: map[string]string{
+			"data-kind":         "benchmark",
+			"meta.content-type": "tabular",
+			"meta.2026":         "v1",
+		},
+		PathPrefix: "records/",
+		Fields:     []Field{{Name: " format ", Kind: Categorical}},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := idx.Similar(ctxBG, Query{
+		Profile: "bench",
+		Vector:  map[string]any{"format": "csv"},
+		K:       5,
+	})
+	if err != nil {
+		t.Fatalf("Similar with hyphenated match keys failed: %v", err)
+	}
+	if res.CandidateCount != 2 {
+		t.Fatalf("candidate count = %d, want 2 (records/a.md and records/b.md)", res.CandidateCount)
+	}
+	if len(res.Neighbors) != 2 || res.Neighbors[0].Path != "records/a.md" {
+		t.Fatalf("neighbors = %v, want records/a.md first", paths(res.Neighbors))
+	}
+}
+
+func TestMatchFieldRejectsEmptyPathSegments(t *testing.T) {
+	db := setupIndexDB(t)
+	for _, bad := range []string{".kind", "kind.", "meta..kind", "."} {
+		t.Run(bad, func(t *testing.T) {
+			if _, err := jsonPathFor(bad); err == nil {
+				t.Errorf("jsonPathFor(%q) succeeded, want error", bad)
+			}
+			idx, err := New(db, []Profile{{
+				Name:   "bad",
+				Match:  map[string]string{bad: "dataset"},
+				Fields: []Field{{Name: "format", Kind: Categorical}},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := idx.Similar(ctxBG, Query{Profile: "bad", Vector: map[string]any{"format": "csv"}}); err == nil {
+				t.Errorf("Similar with empty-segment match key %q succeeded, want error", bad)
+			}
+		})
+	}
+}
+
+func TestSimilarPathPrefixMatchesLiterallyAndCaseSensitively(t *testing.T) {
+	db := setupIndexDB(t)
+	extra := []struct {
+		path string
+		fm   map[string]any
+	}{
+		{"datasets/raw_v1/a.md", map[string]any{"kind": "dataset", "format": "csv"}},
+		{"datasets/rawXv1/b.md", map[string]any{"kind": "dataset", "format": "csv"}},
+		{"datasets/100%/c.md", map[string]any{"kind": "dataset", "format": "csv"}},
+		{"datasets/1000/d.md", map[string]any{"kind": "dataset", "format": "csv"}},
+	}
+	for _, p := range extra {
+		fm, _ := json.Marshal(p.fm)
+		if _, err := db.Exec(`INSERT INTO file_meta(path, frontmatter, tasks, updated_at) VALUES (?, ?, '[]', ?)`,
+			p.path, string(fm), "2026-04-24T12:00:00Z"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cases := []struct {
+		name   string
+		prefix string
+		want   []string
+	}{
+		{"underscore is literal", "datasets/raw_v1/", []string{"datasets/raw_v1/a.md"}},
+		{"percent is literal", "datasets/100%/", []string{"datasets/100%/c.md"}},
+		{"case sensitive", "Datasets/s", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			p := datasetProfile()
+			p.Match = nil
+			p.PathPrefix = tc.prefix
+			idx, err := New(db, []Profile{p})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, err := idx.Similar(ctxBG, Query{Vector: map[string]any{"format": "csv"}, K: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := paths(res.Neighbors)
+			if len(got) != len(tc.want) {
+				t.Fatalf("prefix %q matched %v, want %v", tc.prefix, got, tc.want)
+			}
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Fatalf("prefix %q matched %v, want %v", tc.prefix, got, tc.want)
+				}
+			}
+		})
+	}
+}
+
+func TestSimilarInlineVectorSupportsNestedFrontmatter(t *testing.T) {
+	idx := newTestIndex(t)
+
+	// Pure inline query shaped like frontmatter JSON.
+	res, err := idx.Similar(ctxBG, Query{
+		Profile: "dataset",
+		Vector: map[string]any{
+			"format":  "parquet",
+			"license": "apache-2.0",
+			"stats": map[string]any{
+				"ordered": false,
+				"rows":    3500,
+				"columns": 7,
+			},
+		},
+		K: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Neighbors[0].Path != "datasets/traffic/index.md" {
+		t.Errorf("nearest = %q, want datasets/traffic/index.md", res.Neighbors[0].Path)
+	}
+	if res.Neighbors[0].ComparableFields != 5 {
+		t.Errorf("comparable = %d, want 5 (nested stats.* fields extracted)", res.Neighbors[0].ComparableFields)
+	}
+
+	// Overlay a nested map over an indexed page: sibling nested fields from
+	// the page (stats.rows, stats.columns) must survive, and explicit nil
+	// overrides must clear the targeted field.
+	overlay, err := idx.Similar(ctxBG, Query{
+		Path:    "datasets/sales/index.md",
+		Profile: "dataset",
+		Vector: map[string]any{
+			"format":  "parquet",
+			"license": "apache-2.0",
+			"stats": map[string]any{
+				"ordered": false,
+			},
+		},
+		K: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if overlay.QueryVector["stats.ordered"] != false {
+		t.Errorf("overlay stats.ordered = %v, want false", overlay.QueryVector["stats.ordered"])
+	}
+	if overlay.QueryVector["stats.rows"] != float64(750000) {
+		t.Errorf("overlay stats.rows = %v, want page's 750000 to survive", overlay.QueryVector["stats.rows"])
+	}
+	if overlay.Neighbors[0].Path != "datasets/traffic/index.md" {
+		t.Errorf("overlay nearest = %q, want datasets/traffic/index.md", overlay.Neighbors[0].Path)
+	}
+
+	// Explicit nil inside a nested override clears that field from the query vector.
+	cleared, err := idx.Similar(ctxBG, Query{
+		Path:    "datasets/sales/index.md",
+		Profile: "dataset",
+		Vector: map[string]any{
+			"stats": map[string]any{
+				"ordered": nil,
+			},
+		},
+		K: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cleared.QueryVector["stats.ordered"] != nil {
+		t.Errorf("cleared stats.ordered = %v, want nil", cleared.QueryVector["stats.ordered"])
+	}
+	if cleared.Neighbors[0].ComparableFields != 4 {
+		t.Errorf("comparable after clearing stats.ordered = %d, want 4", cleared.Neighbors[0].ComparableFields)
+	}
+}
+
+func TestExtractVectorNestedYAMLMap(t *testing.T) {
+	fields := []Field{{Name: "stats.rows", Kind: Numeric}}
+	fm := map[string]any{
+		"stats": map[any]any{"rows": 42},
+	}
+	got := ExtractVector(fm, fields)
+	if got["stats.rows"] != 42 {
+		t.Errorf("nested map[any]any lookup = %v, want 42", got["stats.rows"])
+	}
+}
