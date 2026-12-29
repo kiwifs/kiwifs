@@ -921,6 +921,47 @@ func TestIntegration_FuncReplace(t *testing.T) {
 	}
 }
 
+func TestIntegration_StartsEndsWithMatchLiterally(t *testing.T) {
+	db := setupTestDB(t)
+	defer db.Close()
+	for path, fm := range map[string]string{
+		"literal/1.md": `{"code":"in_review","prefix":"in_"}`,
+		"literal/2.md": `{"code":"in-progress","prefix":"in_"}`,
+		"literal/3.md": `{"code":"up 50%"}`,
+		"literal/4.md": `{"code":"up 500"}`,
+		"literal/5.md": `{"code":"wow!"}`,
+	} {
+		if _, err := db.Exec(`INSERT INTO file_meta(path, frontmatter, updated_at) VALUES (?, ?, '2026-04-24')`, path, fm); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := NewExecutor(db)
+
+	for _, tc := range []struct {
+		where string
+		want  int
+	}{
+		{`startswith(code, "in_")`, 1},
+		{`startswith(code, "IN")`, 2},
+		{`startswith(code, prefix)`, 1},
+		{`startswith(code, "%")`, 0},
+		{`endswith(code, "50%")`, 1},
+		{`endswith(code, "_review")`, 1},
+		{`endswith(code, "_progress")`, 0},
+		{`endswith(code, "!")`, 1},
+	} {
+		t.Run(tc.where, func(t *testing.T) {
+			result, err := exec.Query(t.Context(), `TABLE code FROM "literal/" WHERE `+tc.where, 0, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(result.Rows) != tc.want {
+				t.Fatalf("got %d rows, want %d: %v", len(result.Rows), tc.want, result.Rows)
+			}
+		})
+	}
+}
+
 func TestIntegration_FuncRound(t *testing.T) {
 	db := setupTestDB(t)
 	defer db.Close()
