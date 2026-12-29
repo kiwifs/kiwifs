@@ -1760,3 +1760,54 @@ func TestSearchQuizHidesAnswers(t *testing.T) {
 		t.Fatalf("snippet = %q", found[0].Snippet)
 	}
 }
+
+func TestSpaceBacklinksExactAcrossIndexModes(t *testing.T) {
+	s := newTestSQLite(t)
+	const body = "[[space:Lab/Specs#Disk]] [[space:lab/Specs]] [[space:Lab/specs]] [[space:Lab/Specs.md#Other|alias]] [[space:Lab/../Specs]] [[space:Lab/nested/Specs]]"
+	if err := s.store.Write(ctxBG, "src.md", []byte(body)); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.IndexLinks(ctxBG, "src.md", links.Extract([]byte(body))); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"incremental", "rebuild"} {
+		if mode == "rebuild" {
+			if _, err := s.Reindex(ctxBG); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, tc := range []struct {
+			name, path string
+			count      int
+		}{{"Lab", "Specs.md", 2}, {"lab", "Specs.md", 1}, {"Lab", "specs.md", 1}, {"Lab", "nested/Specs.md", 1}} {
+			got, err := s.SpaceBacklinks(ctxBG, tc.name, tc.path)
+			if err != nil || len(got) != 1 || got[0].Path != "src.md" || got[0].Count != tc.count {
+				t.Fatalf("%s %+v: %v, %v", mode, tc, got, err)
+			}
+		}
+		for _, path := range []string{"Specs.md", "space:Lab/Specs.md"} {
+			if got, err := s.Backlinks(ctxBG, path); err != nil || len(got) != 0 {
+				t.Fatalf("%s: leaked into local backlinks %v %v", mode, got, err)
+			}
+		}
+	}
+	if err := s.RemoveLinks(ctxBG, "src.md"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.SpaceBacklinks(ctxBG, "Lab", "Specs.md"); err != nil || len(got) != 0 {
+		t.Fatalf("after removal: %v %v", got, err)
+	}
+}
+
+func TestRepairedLocalSpaceBacklinks(t *testing.T) {
+	s := newTestSQLite(t)
+	for _, raw := range []string{"/space:Home/Specs#Disk", "/space:Home/Specs.md#Disk"} {
+		if err := s.IndexLinks(ctxBG, "Index.md", []string{raw, "space:Home/Specs#Disk"}); err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.Backlinks(ctxBG, "/space:Home/Specs.md")
+		if err != nil || len(got) != 1 || got[0].Path != "Index.md" || got[0].Count != 1 {
+			t.Fatalf("%q local backlinks %v, %v", raw, got, err)
+		}
+	}
+}

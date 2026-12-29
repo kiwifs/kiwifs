@@ -62,3 +62,13 @@ func TestSpaceTargetDoesNotResolveLocally(t *testing.T) {
 		t.Errorf("root-relative escape resolved to %q", got)
 	}
 }
+
+func TestRepairedLocalSpaceLinkWithHeading(t *testing.T) {
+	r := NewResolver(func(_ context.Context, visit func(string)) error { visit("space:Home/Specs.md"); return nil })
+	const src = "[[/space:Home/Specs#Disk usage|local]] [[space:Home/Specs#Disk usage|remote]]"
+	const want = "[local](https://wiki.co/page/space:Home/Specs.md#Disk%20usage) [remote](https://wiki.co/page/Home/Specs.md#Disk%20usage)"
+	got := r.ResolveFor(t.Context(), src, "https://wiki.co", nil, func(target WikiTarget) bool { return target.Space == "Home" })
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

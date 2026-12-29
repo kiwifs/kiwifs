@@ -108,6 +108,10 @@ func tracingMiddleware(em tracing.Emitter) server.ToolHandlerMiddleware {
 }
 
 func registerTools(s *server.MCPServer, b Backend, opts Options) {
+	pageOpts := []mcp.PropertyOption{
+		mcp.Required(), mcp.MaxLength(500),
+		mcp.Description("Relative path like pages/auth.md or a qualified wiki target like space:Home/Specs"),
+	}
 	pathOpts := []mcp.PropertyOption{
 		mcp.Required(),
 		mcp.Description("Relative path like pages/auth.md"),
@@ -118,7 +122,7 @@ func registerTools(s *server.MCPServer, b Backend, opts Options) {
 		server.ServerTool{
 			Tool: mcp.NewTool("kiwi_read",
 				mcp.WithDescription("Read a markdown file from the knowledge base. Use this to check existing knowledge before writing — e.g. read the coverage strategy before deciding what to test, or read failure patterns to check if a similar failure has been seen before."),
-				mcp.WithString("path", pathOpts...),
+				mcp.WithString("path", pageOpts...),
 				mcp.WithBoolean("resolve_links", mcp.Description("When true, resolve [[wiki-links]] to full permalink URLs in the returned content. Default false (raw markdown).")),
 				mcp.WithBoolean("metadata_only", mcp.Description("If true, return only YAML frontmatter as JSON. Saves tokens when you only need metadata (status, tags, dates) not the full page content.")),
 				mcp.WithString("if_not_etag", mcp.Description("If provided and matches current ETag, returns not_modified instead of content. Saves tokens on unchanged files.")),
@@ -423,7 +427,7 @@ func registerTools(s *server.MCPServer, b Backend, opts Options) {
 		server.ServerTool{
 			Tool: mcp.NewTool("kiwi_backlinks",
 				mcp.WithDescription("List all pages that link to a given page via [[wiki links]]. Useful for understanding page connections and impact of changes."),
-				mcp.WithString("path", pathOpts...),
+				mcp.WithString("path", pageOpts...),
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 			),
@@ -508,7 +512,7 @@ func registerTools(s *server.MCPServer, b Backend, opts Options) {
 		server.ServerTool{
 			Tool: mcp.NewTool("kiwi_peek",
 				mcp.WithDescription("Quick glance at a file — returns title, frontmatter, first paragraph snippet, outbound wiki links, inbound backlinks, heading outline, and word count. Use this to decide if a page is worth reading fully. Costs ~200 tokens vs reading the whole file."),
-				mcp.WithString("path", pathOpts...),
+				mcp.WithString("path", pageOpts...),
 				mcp.WithReadOnlyHintAnnotation(true),
 				mcp.WithDestructiveHintAnnotation(false),
 			),
@@ -1119,18 +1123,19 @@ func loadSchema(opts Options, b Backend, ctx context.Context) string {
 func handleRead(b Backend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
-		path, err := readOnlyPathArg(args, "path")
+		reader, path, err := readPageArg(ctx, b, args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		content, etag, err := b.ReadFile(ctx, path)
+		content, etag, err := reader.ReadFile(ctx, path)
 		if err != nil {
 			if isNotFound(err) {
 				return mcp.NewToolResultError(fmt.Sprintf("File not found at %s. Use kiwi_tree to see available files.", path)), nil
 			}
 			return mcp.NewToolResultError(fmt.Sprintf("Failed to read %s: %v", path, err)), nil
 		}
-		if ifNotEtag, _ := args["if_not_etag"].(string); ifNotEtag != "" && ifNotEtag == etag {
+		resolveLinks, _ := args["resolve_links"].(bool)
+		if ifNotEtag, _ := args["if_not_etag"].(string); !resolveLinks && ifNotEtag != "" && ifNotEtag == etag {
 			return mcp.NewToolResultText(fmt.Sprintf("File not modified (etag: %s). Content unchanged since your last read.", etag)), nil
 		}
 		if metadataOnly, _ := args["metadata_only"].(bool); metadataOnly {
@@ -1138,8 +1143,8 @@ func handleRead(b Backend) server.ToolHandlerFunc {
 			fmJSON, _ := json.Marshal(fm)
 			return mcp.NewToolResultText(fmt.Sprintf("[ETag: %s]\n\n%s", etag, string(fmJSON))), nil
 		}
-		if resolveLinks, _ := args["resolve_links"].(bool); resolveLinks {
-			content = b.ResolveWikiLinks(ctx, content)
+		if resolveLinks {
+			content = reader.ResolveWikiLinks(ctx, content)
 		}
 		result := content
 		if etag != "" {
@@ -2061,11 +2066,11 @@ func handleSearchSemantic(b Backend) server.ToolHandlerFunc {
 func handleBacklinks(b Backend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		args := req.GetArguments()
-		path, err := readOnlyPathArg(args, "path")
+		reader, path, err := readPageArg(ctx, b, args)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		links, err := b.Backlinks(ctx, path)
+		links, err := reader.Backlinks(ctx, path)
 		if err != nil {
 			return mcp.NewToolResultError(fmt.Sprintf("Backlinks failed: %v", err)), nil
 		}
@@ -2075,7 +2080,7 @@ func handleBacklinks(b Backend) server.ToolHandlerFunc {
 		var sb strings.Builder
 		fmt.Fprintf(&sb, "%d pages link to %s:\n", len(links), path)
 		for _, bl := range links {
-			fmt.Fprintf(&sb, "  - %s (%d links)\n", bl.Path, bl.Count)
+			fmt.Fprintf(&sb, "  - %s (%d links)\n", bl.Reference(), bl.Count)
 		}
 		return mcp.NewToolResultText(sb.String()), nil
 	}
@@ -2903,11 +2908,11 @@ func handleGraphPath(b Backend) server.ToolHandlerFunc {
 
 func handlePeek(b Backend) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		path, err := readOnlyPathArg(req.GetArguments(), "path")
+		reader, path, err := readPageArg(ctx, b, req.GetArguments())
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}
-		result, err := b.Peek(ctx, path)
+		result, err := reader.Peek(ctx, path)
 		if err != nil {
 			return mcp.NewToolResultError(err.Error()), nil
 		}

@@ -103,7 +103,7 @@ func (s *Server) SetMCPHandler(handler http.Handler) {
 // mountMCP serves MCP behind the REST API's auth: its tools read and write
 // the whole tree, so a key that can't do the same over REST can't use it.
 func (s *Server) mountMCP() {
-	s.echo.Any("/mcp", echo.WrapHandler(s.mcpHandler), s.FullAccessMiddleware())
+	s.echo.Any("/mcp", echo.WrapHandler(s.mcpHandler), s.FullAccessMiddleware(), withLinkAuth)
 }
 
 type ProtocolHealthProbe struct {
@@ -933,6 +933,8 @@ const (
 // the middleware can't see (search, query, export, publish, ...), so such
 // keys are refused there rather than let out of their folder.
 var scopedKeyRoutes = map[string]scopedRouteCheck{
+	"GET /api/kiwi/backlinks":          scopedByHandler,
+	"POST /api/kiwi/resolve-links":     scopedByHandler,
 	"GET /api/kiwi/file":               scopedByQueryPath,
 	"PUT /api/kiwi/file":               scopedByQueryPath,
 	"PATCH /api/kiwi/file":             scopedByQueryPath,

@@ -123,6 +123,8 @@ func (r ExecutionStalenessRule) Enabled() bool {
 }
 
 type Scanner struct {
+	view               links.View
+	viewForScan        func(context.Context) links.View
 	root               string
 	store              storage.Storage
 	searcher           search.Searcher
@@ -132,6 +134,15 @@ type Scanner struct {
 }
 
 type Option func(*Scanner)
+
+// WithLinkViewForScan lets scheduled scans consult the registry after startup.
+func WithLinkViewForScan(f func(context.Context) links.View) Option {
+	return func(s *Scanner) { s.viewForScan = f }
+}
+
+func WithLinkView(view links.View) Option {
+	return func(s *Scanner) { s.view = view }
+}
 
 func WithExecutionStaleness(rule ExecutionStalenessRule) Option {
 	return func(s *Scanner) {
@@ -201,6 +212,11 @@ var decisionPatterns = regexp.MustCompile(
 )
 
 func (s *Scanner) Scan(ctx context.Context) (*ScanResult, error) {
+	if s.viewForScan != nil {
+		scan := *s
+		scan.view = s.viewForScan(ctx)
+		s = &scan
+	}
 	pages, err := s.collectPages(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("janitor: walk: %w", err)
@@ -327,13 +343,7 @@ func (s *Scanner) checkPage(ctx context.Context, p pageInfo, existing map[string
 
 	// Broken links
 	for _, target := range links.Unique(p.wikiLinks) {
-		// Only local pages can be checked and auto-repaired against this index.
-		page, _, _ := strings.Cut(links.LocalWikiTarget(target), "#")
-		page = strings.TrimSpace(page)
-		if page == "" {
-			continue
-		}
-		if !existing[strings.ToLower(page)] {
+		if !s.view.HasTarget(ctx, target, func(page string) bool { return existing[page] }) {
 			issues = append(issues, Issue{
 				Kind:     IssueBrokenLink,
 				Path:     p.path,
@@ -410,7 +420,9 @@ func (s *Scanner) checkOrphans(ctx context.Context, pages []pageInfo) []Issue {
 		if p.path == "index.md" || p.path == "SCHEMA.md" || p.path == "log.md" {
 			continue
 		}
-		entries, err := linker.Backlinks(ctx, p.path)
+		view := s.view
+		view.Linker = linker
+		entries, err := view.Backlinks(ctx, p.path)
 		if err != nil {
 			continue
 		}

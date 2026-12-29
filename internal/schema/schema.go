@@ -18,6 +18,7 @@
 package schema
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -99,6 +100,10 @@ func Parse(path string, data []byte) (*Schema, error) {
 // are empty on disk. A missing SCHEMA.md produces a single informational
 // issue and lint continues on the file tree.
 func Lint(root string) (*Result, error) {
+	return LintWithSpaces(context.Background(), root, links.View{})
+}
+
+func LintWithSpaces(ctx context.Context, root string, view links.View) (*Result, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -152,11 +157,14 @@ func Lint(root string) (*Result, error) {
 		return nil, walkErr
 	}
 	sort.Strings(files)
+	exists := func(target string) bool {
+		return view.HasTarget(ctx, target, func(page string) bool { _, ok := existing[page]; return ok })
+	}
 
 	// 1) Orphan references in SCHEMA.md.
 	if sc != nil {
 		for _, target := range sc.ExpectedPages {
-			if _, ok := existing[strings.ToLower(target)]; !ok {
+			if !exists(target) {
 				res.Issues = append(res.Issues, Issue{
 					Kind:    "orphan",
 					Path:    filepath.ToSlash(sc.Path),
@@ -182,7 +190,7 @@ func Lint(root string) (*Result, error) {
 			})
 		}
 		for _, t := range links.Unique(links.Extract(data)) {
-			if _, ok := existing[strings.ToLower(t)]; ok {
+			if exists(t) {
 				continue
 			}
 			res.Issues = append(res.Issues, Issue{

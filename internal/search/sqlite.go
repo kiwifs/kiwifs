@@ -332,6 +332,14 @@ CREATE TABLE IF NOT EXISTS content_gap_dismissals (
 
 	s.migrateLinksRelation(ctx)
 
+	// Existing indexes already store the raw qualified target. Index the prefix
+	// through the space separator so upgrades need no full document reindex.
+	if _, err := s.writeDB.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS idx_links_qualified
+  ON links(substr(target, 1, instr(target, '/')), source)
+  WHERE relation = '' AND target GLOB 'space:*/*'`); err != nil {
+		return err
+	}
+
 	// Migrate legacy page_views rows into page_view_hours. Uses last_seen
 	// truncated to the hour as the bucket. Idempotent: ON CONFLICT merges.
 	s.migratePageViewsToHours(ctx)
@@ -1075,7 +1083,7 @@ func (s *SQLite) IndexLinks(ctx context.Context, source string, targets []string
 		}
 		defer stmt.Close()
 		for _, t := range links.Unique(targets) {
-			if _, err := stmt.ExecContext(ctx, source, t, strings.ToLower(t)); err != nil {
+			if _, err := stmt.ExecContext(ctx, source, t, links.IndexKey(t)); err != nil {
 				return err
 			}
 		}
@@ -1639,6 +1647,35 @@ func (s *SQLite) AllEdges(ctx context.Context) ([]links.Edge, error) {
 	return out, rows.Err()
 }
 
+// SpaceBacklinks finds only exact qualified references. Querying the literal
+// space prefix also handles names containing SQL wildcards and old index rows.
+func (s *SQLite) SpaceBacklinks(ctx context.Context, space, path string) ([]links.Entry, error) {
+	rows, err := s.readDB.QueryContext(ctx, `SELECT source, target FROM links
+ WHERE relation = '' AND target GLOB 'space:*/*'
+ AND substr(target, 1, instr(target, '/')) = ? ORDER BY source`, "space:"+space+"/")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []links.Entry
+	for rows.Next() {
+		var source, raw string
+		if err := rows.Scan(&source, &raw); err != nil {
+			return nil, err
+		}
+		t, ok := links.ParseWikiTarget(raw)
+		if !ok || t.Space != space || t.MarkdownPath() != path {
+			continue
+		}
+		if n := len(out); n > 0 && out[n-1].Path == source {
+			out[n-1].Count++
+		} else {
+			out = append(out, links.Entry{Path: source, Count: 1})
+		}
+	}
+	return out, rows.Err()
+}
+
 // Backlinks returns every source that refers to `target`. It matches two
 // ways, unioned:
 //
@@ -1684,6 +1721,13 @@ func (s *SQLite) Backlinks(ctx context.Context, target string) ([]links.Entry, e
 		`SELECT source, target, relation FROM links WHERE target_lc IN (%s) OR target_lc LIKE ? OR target_lc LIKE ?`,
 		placeholders(len(forms)),
 	)
+	// A repaired local link under a literal space: directory starts
+	// with / and may end in a heading. Neither is part of the filename.
+	if strings.HasPrefix(p, "space:") {
+		q += ` OR (relation = '' AND substr(target_lc, 1, instr(target_lc || '#', '#') - 1) IN (?, ?))`
+		escaped := "/" + strings.ToLower(p)
+		args = append(args, escaped, strings.TrimSuffix(escaped, ".md"))
+	}
 	rows, err := s.readDB.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -1697,6 +1741,19 @@ func (s *SQLite) Backlinks(ctx context.Context, target string) ([]links.Entry, e
 		var src, tgt, rel string
 		if err := rows.Scan(&src, &tgt, &rel); err != nil {
 			return nil, err
+		}
+		if rel == "" {
+			local := links.LocalWikiTarget(tgt)
+			if local == "" {
+				continue
+			}
+			if strings.HasPrefix(tgt, "/space:") {
+				page, _, _ := strings.Cut(local, "#")
+				if !strings.EqualFold(strings.TrimSuffix(page, ".md"), strings.TrimSuffix(p, ".md")) {
+					continue
+				}
+				tgt = page
+			}
 		}
 		candidates = append(candidates, candidate{src, tgt, rel})
 		if _, exact := formSet[strings.ToLower(tgt)]; !exact {
@@ -2318,7 +2375,7 @@ func (s *SQLite) reindexLocked(ctx context.Context) (int, error) {
 			return fmt.Errorf("insert doc_path %s: %w", e.Path, err)
 		}
 		for _, t := range links.Unique(links.Extract(content)) {
-			if _, err := linkStmt.ExecContext(ctx, e.Path, t, strings.ToLower(t), ""); err != nil {
+			if _, err := linkStmt.ExecContext(ctx, e.Path, t, links.IndexKey(t), ""); err != nil {
 				return fmt.Errorf("insert link %s→%s: %w", e.Path, t, err)
 			}
 		}

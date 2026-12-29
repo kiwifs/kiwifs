@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/kiwifs/kiwifs/internal/links"
 	"github.com/kiwifs/kiwifs/internal/markdown"
 	"github.com/labstack/echo/v4"
 )
@@ -56,6 +57,12 @@ func (h *Handlers) Lint(c echo.Context) error {
 	}
 
 	issues := markdown.LintMarkdown(data)
+	view := h.requestLinks(c)
+	for _, raw := range links.Unique(links.Extract(data)) {
+		if t, ok := links.ParseWikiTarget(raw); !ok || (t.Space != "" && !view.Visible(c.Request().Context(), t)) {
+			issues = append(issues, markdown.LintIssue{Rule: "broken-link", Severity: "error", Message: "[[" + raw + "]] doesn't resolve to any file"})
+		}
+	}
 	if issues == nil {
 		issues = []markdown.LintIssue{}
 	}

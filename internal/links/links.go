@@ -76,6 +76,7 @@ type Link struct {
 
 // Entry is a single backlink row: one source page that links to the target.
 type Entry struct {
+	Space    string `json:"space,omitempty"`
 	Path     string `json:"path"`
 	Count    int    `json:"count"`
 	Relation string `json:"relation,omitempty"`
@@ -85,9 +86,10 @@ type Entry struct {
 // Target is the string inside [[...]] — unresolved — so callers can apply
 // their own path-resolution rules (exact/stem/prefix).
 type Edge struct {
-	Source   string `json:"source"`
-	Target   string `json:"target"`
-	Relation string `json:"relation,omitempty"`
+	TargetSpace string `json:"target_space,omitempty"`
+	Source      string `json:"source"`
+	Target      string `json:"target"`
+	Relation    string `json:"relation,omitempty"`
 }
 
 // Linker manages the reverse index of wiki links. Engines that don't support
@@ -423,12 +425,12 @@ func normalizeTypedLinkTarget(s string) string {
 	return s
 }
 
-// UniqueLinks de-dupes links by (target, relation) case-insensitively on target.
+// UniqueLinks de-dupes links by (target, relation), folding case for local targets.
 func UniqueLinks(linkList []Link) []Link {
 	seen := make(map[string]struct{}, len(linkList))
 	out := make([]Link, 0, len(linkList))
 	for _, l := range linkList {
-		k := strings.ToLower(l.Target) + "\x00" + l.Relation
+		k := IndexKey(l.Target) + "\x00" + l.Relation
 		if _, ok := seen[k]; ok {
 			continue
 		}
@@ -438,12 +440,12 @@ func UniqueLinks(linkList []Link) []Link {
 	return out
 }
 
-// Unique de-dupes a slice of targets case-insensitively while preserving order.
+// Unique preserves order and folds case only for local targets.
 func Unique(targets []string) []string {
 	seen := make(map[string]struct{}, len(targets))
 	out := make([]string, 0, len(targets))
 	for _, t := range targets {
-		k := strings.ToLower(t)
+		k := IndexKey(t)
 		if _, ok := seen[k]; ok {
 			continue
 		}
@@ -458,13 +460,17 @@ var wikiLinkFullRe = regexp.MustCompile(`\[\[([^\]|]+)(?:\|([^\]]+))?\]\]`)
 
 // ResolveWikiLinksToMarkdown rewrites [[target|label]] wiki links in content
 // to standard markdown links using permalinks: [label](publicURL/page/path).
-// The resolver function maps a raw wiki-link target to its resolved file path,
+// The resolver function maps a wiki-link page (without its heading) to its resolved file path,
 // returning "" if no match is found. Unresolved links are left as-is.
 func ResolveWikiLinksToMarkdown(content, publicURL string, resolver func(target string) string) string {
 	if publicURL == "" {
 		return content
 	}
-	return wikiLinkFullRe.ReplaceAllStringFunc(content, func(match string) string {
+	return resolveMarkdown(content, publicURL, resolver, nil)
+}
+
+func resolveMarkdown(content, publicURL string, resolver func(string) string, visible func(WikiTarget) bool) string {
+	return wikiLinkRe.ReplaceAllStringFunc(content, func(match string) string {
 		sub := wikiLinkFullRe.FindStringSubmatch(match)
 		if len(sub) < 2 {
 			return match
@@ -474,7 +480,22 @@ func ResolveWikiLinksToMarkdown(content, publicURL string, resolver func(target 
 		if len(sub) >= 3 && sub[2] != "" {
 			label = strings.TrimSpace(sub[2])
 		}
-		resolved := resolver(target)
+		var resolved, fragment string
+		parsed, valid := ParseWikiTarget(target)
+		if !valid {
+			return match
+		}
+		if parsed.Space != "" {
+			if strings.HasPrefix(match, "!") || visible == nil || !visible(parsed) {
+				return match
+			}
+			resolved = parsed.Space + "/" + parsed.MarkdownPath()
+		} else {
+			resolved = resolver(parsed.Page)
+		}
+		if parsed.Heading != "" {
+			fragment = "#" + url.PathEscape(parsed.Heading)
+		}
 		if resolved == "" {
 			return match
 		}
@@ -483,7 +504,11 @@ func ResolveWikiLinksToMarkdown(content, publicURL string, resolver func(target 
 			segments[i] = url.PathEscape(s)
 		}
 		encodedPath := strings.Join(segments, "/")
-		return "[" + label + "](" + publicURL + "/page/" + encodedPath + ")"
+		prefix := ""
+		if strings.HasPrefix(match, "!") {
+			prefix = "!"
+		}
+		return prefix + "[" + label + "](" + publicURL + "/page/" + encodedPath + fragment + ")"
 	})
 }
 

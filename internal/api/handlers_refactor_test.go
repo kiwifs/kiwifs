@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -54,5 +55,25 @@ func TestFixBrokenLeavesSpaceTargetsAlone(t *testing.T) {
 	}
 	if want := "[[Specs]] " + untouched + "\n"; string(got) != want {
 		t.Fatalf("page.md = %q, want %q", got, want)
+	}
+}
+
+func TestFixBrokenEscapesLiteralSpaceDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows does not permit colons in directory names")
+	}
+	s, root := buildTestServerWithRoot(t)
+	mustPutFile(t, s, "space:Home/Specs.md", "# Local\n")
+	mustPutFile(t, s, "page.md", "[[old/Specs#Disk|details]] [[space:Home/Specs]]\n")
+	rec := postJSON(t, s, "/api/kiwi/refactor/fix-broken", `{}`)
+	if rec.Code != http.StatusOK {
+		t.Fatal(rec.Body.String())
+	}
+	got, err := os.ReadFile(filepath.Join(root, "page.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "[[/space:Home/Specs#Disk|details]] [[space:Home/Specs]]\n" {
+		t.Fatalf("got %q", got)
 	}
 }

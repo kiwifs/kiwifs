@@ -938,18 +938,11 @@ func (b *LocalBackend) Backlinks(ctx context.Context, path string) ([]Backlink, 
 	if err := b.init(); err != nil {
 		return nil, err
 	}
-	if b.stack.Linker == nil {
-		return []Backlink{}, nil
-	}
-	entries, err := b.stack.Linker.Backlinks(ctx, path)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]Backlink, len(entries))
-	for i, e := range entries {
-		out[i] = Backlink{Path: e.Path, Count: e.Count, Relation: e.Relation}
-	}
-	return out, nil
+	return b.linkView(ctx).Backlinks(ctx, path)
+}
+
+func (p localPage) Backlinks(ctx context.Context, path string) ([]Backlink, error) {
+	return p.view.Backlinks(ctx, path)
 }
 
 func (b *LocalBackend) PublicURL() string {
@@ -963,8 +956,7 @@ func (b *LocalBackend) ResolveWikiLinks(ctx context.Context, content string) str
 	if b.stack == nil || b.stack.LinkResolver == nil {
 		return content
 	}
-	publicURL := b.stack.Config.ResolvedPublicURL()
-	resolved := b.stack.LinkResolver.Resolve(ctx, content, publicURL)
+	resolved := b.linkView(ctx).Resolve(ctx, content)
 	tracing.Record(ctx, tracing.Event{Kind: tracing.KindLinkResolve, Detail: "wiki-links resolved"})
 	return resolved
 }
@@ -1464,7 +1456,11 @@ func (b *LocalBackend) Peek(ctx context.Context, path string) (*PeekResult, erro
 	if err := b.init(); err != nil {
 		return nil, err
 	}
-	raw, err := b.stack.Store.Read(ctx, path)
+	return localPage{b.linkView(ctx)}.Peek(ctx, path)
+}
+
+func (p localPage) Peek(ctx context.Context, path string) (*PeekResult, error) {
+	raw, err := p.view.Store.Read(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -1488,21 +1484,12 @@ func (b *LocalBackend) Peek(ctx context.Context, path string) (*PeekResult, erro
 	snippet := extractFirstParagraph(body, 300)
 
 	linksOut := links.Extract(body)
-	linksOut = links.Unique(linksOut)
+	linksOut = p.view.VisibleTargets(ctx, links.Unique(linksOut))
 	if linksOut == nil {
 		linksOut = []string{}
 	}
 
-	var linksIn []string
-	if b.stack.Linker != nil {
-		entries, _ := b.stack.Linker.Backlinks(ctx, path)
-		for _, e := range entries {
-			linksIn = append(linksIn, e.Path)
-		}
-	}
-	if linksIn == nil {
-		linksIn = []string{}
-	}
+	linksIn := p.view.Incoming(ctx, path)
 
 	var headings []string
 	if parsed != nil {
@@ -1585,21 +1572,14 @@ func (b *LocalBackend) GraphWalk(ctx context.Context, path string, includeSiblin
 	result := &GraphWalkResult{Path: path}
 
 	outLinks := links.Extract(body)
-	result.LinksOut = links.Unique(outLinks)
+	view := b.linkView(ctx)
+	result.LinksOut = view.VisibleTargets(ctx, links.Unique(outLinks))
 	if result.LinksOut == nil {
 		result.LinksOut = []string{}
 	}
 	result.OutDegree = len(result.LinksOut)
 
-	if b.stack.Linker != nil {
-		entries, _ := b.stack.Linker.Backlinks(ctx, path)
-		for _, e := range entries {
-			result.LinksIn = append(result.LinksIn, e.Path)
-		}
-	}
-	if result.LinksIn == nil {
-		result.LinksIn = []string{}
-	}
+	result.LinksIn = view.Incoming(ctx, path)
 	result.InDegree = len(result.LinksIn)
 
 	if includeSiblings {

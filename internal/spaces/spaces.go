@@ -119,7 +119,7 @@ func (m *Manager) LoadDynamic() int {
 		if _, exists := m.GetSpace(e.Name); exists {
 			continue
 		}
-		cfg := m.spaceCfg(e.Root)
+		cfg := FilterKeysForSpace(m.spaceCfg(e.Root), e.Name)
 		if err := m.AddSpace(e.Name, e.Root, cfg); err != nil {
 			log.Printf("spaces: failed to restore %q: %v", e.Name, err)
 			continue
@@ -175,6 +175,9 @@ func (m *Manager) AddSpace(name, root string, cfg *config.Config) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if strings.ContainsAny(name, "/#") {
+		return fmt.Errorf("invalid space name %q: / and # are wiki link delimiters", name)
+	}
 	if _, exists := m.spaces[name]; exists {
 		return fmt.Errorf("space %q already exists", name)
 	}
@@ -184,6 +187,7 @@ func (m *Manager) AddSpace(name, root string, cfg *config.Config) error {
 		return err
 	}
 
+	stack.Server.SetLinkSpaces(name, m)
 	if m.OnStackCreated != nil {
 		m.OnStackCreated(stack)
 	}
@@ -232,9 +236,13 @@ func startBackup(name, root string, cfg config.BackupConfig, server *api.Server)
 func (m *Manager) RegisterStack(name, root string, stack *bootstrap.Stack) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if strings.ContainsAny(name, "/#") {
+		return fmt.Errorf("invalid space name %q: / and # are wiki link delimiters", name)
+	}
 	if _, exists := m.spaces[name]; exists {
 		return fmt.Errorf("space %q already exists", name)
 	}
+	stack.Server.SetLinkSpaces(name, m)
 	m.spaces[name] = &Space{Name: name, Root: root, Server: stack.Server, Stack: stack}
 	m.order = append(m.order, name)
 	return nil
@@ -245,12 +253,26 @@ func (m *Manager) RegisterStack(name, root string, stack *bootstrap.Stack) error
 func (m *Manager) RegisterServer(name, root string, server *api.Server) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if strings.ContainsAny(name, "/#") {
+		return fmt.Errorf("invalid space name %q: / and # are wiki link delimiters", name)
+	}
 	if _, exists := m.spaces[name]; exists {
 		return fmt.Errorf("space %q already exists", name)
+	}
+	if server != nil {
+		server.SetLinkSpaces(name, m)
 	}
 	m.spaces[name] = &Space{Name: name, Root: root, Server: server}
 	m.order = append(m.order, name)
 	return nil
+}
+
+func (m *Manager) LinkServer(name string) *api.Server {
+	sp, ok := m.GetSpace(name)
+	if !ok {
+		return nil
+	}
+	return sp.Server
 }
 
 // GetSpace retrieves a space by name.
@@ -398,7 +420,7 @@ func (m *Manager) CreateSpace(name, root, template string) (*SpaceMeta, error) {
 			return nil, fmt.Errorf("root is required when no spaces exist yet")
 		}
 	}
-	if strings.ContainsAny(name, "/\\ .") {
+	if strings.ContainsAny(name, "/\\ .#") {
 		return nil, fmt.Errorf("invalid space name %q", name)
 	}
 
@@ -409,7 +431,7 @@ func (m *Manager) CreateSpace(name, root, template string) (*SpaceMeta, error) {
 		return nil, err
 	}
 
-	cfg := m.spaceCfg(root)
+	cfg := FilterKeysForSpace(m.spaceCfg(root), name)
 	if err := m.AddSpace(name, root, cfg); err != nil {
 		return nil, err
 	}
@@ -658,6 +680,12 @@ func (m *Manager) Handler() http.Handler {
 		space := m.resolveSpace(c.Request())
 		if space == nil {
 			return echo.NewHTTPError(http.StatusNotFound, "no space configured")
+		}
+		// A remote reader following a qualified path must be able to tell
+		// whether its routing header was honoured.
+		c.Response().Header().Add("Vary", "X-Kiwi-Space")
+		if c.Request().Header.Get("X-Kiwi-Space") != "" {
+			c.Response().Header().Set("X-Kiwi-Space", space.Name)
 		}
 		space.Server.ServeHTTP(c.Response(), c.Request())
 		return nil
