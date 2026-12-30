@@ -124,7 +124,6 @@ func (r ExecutionStalenessRule) Enabled() bool {
 
 type Scanner struct {
 	view               links.View
-	viewForScan        func(context.Context) links.View
 	root               string
 	store              storage.Storage
 	searcher           search.Searcher
@@ -135,11 +134,8 @@ type Scanner struct {
 
 type Option func(*Scanner)
 
-// WithLinkViewForScan lets scheduled scans consult the registry after startup.
-func WithLinkViewForScan(f func(context.Context) links.View) Option {
-	return func(s *Scanner) { s.viewForScan = f }
-}
-
+// WithLinkView enables cross-space checks for a particular reader.
+// Without a registry, a scan only checks links within its own space.
 func WithLinkView(view links.View) Option {
 	return func(s *Scanner) { s.view = view }
 }
@@ -212,11 +208,6 @@ var decisionPatterns = regexp.MustCompile(
 )
 
 func (s *Scanner) Scan(ctx context.Context) (*ScanResult, error) {
-	if s.viewForScan != nil {
-		scan := *s
-		scan.view = s.viewForScan(ctx)
-		s = &scan
-	}
 	pages, err := s.collectPages(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("janitor: walk: %w", err)
@@ -343,6 +334,13 @@ func (s *Scanner) checkPage(ctx context.Context, p pageInfo, existing map[string
 
 	// Broken links
 	for _, target := range links.Unique(p.wikiLinks) {
+		// A local scan cannot distinguish an inaccessible space from a missing
+		// one. Malformed targets are still broken regardless of permissions.
+		if s.view.Lookup == nil {
+			if ref, ok := links.ParseWikiTarget(target); ok && ref.Space != "" {
+				continue
+			}
+		}
 		if !s.view.HasTarget(ctx, target, func(page string) bool { return existing[page] }) {
 			issues = append(issues, Issue{
 				Kind:     IssueBrokenLink,

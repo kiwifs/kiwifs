@@ -471,7 +471,8 @@ func (h *Handlers) Janitor(c echo.Context) error {
 	staleDays := parseIntParam(c, "staleDays", defaultStale)
 	fresh := c.QueryParam("fresh") == "1" || c.QueryParam("fresh") == "true"
 
-	// Scheduled results span all spaces. Never share them between readers.
+	// Scheduled results cover local links only. With a registry, the
+	// reader's permissions determine which cross-space links resolve.
 	if !fresh && h.spaces == nil && h.janitorSched != nil && staleDays == defaultStale {
 		if cached := h.janitorSched.LastResult(); cached != nil {
 			if ls := h.janitorSched.LastScan(); !ls.IsZero() {

@@ -468,9 +468,9 @@ func Build(name, root string, cfg *config.Config) (*Stack, error) {
 		if staleDays <= 0 {
 			staleDays = janitor.DefaultStaleDays
 		}
-		// Scheduled summaries are broadcast. Use the anonymous reader's view.
-		scanOpts := append(janitorOpts(cfg), janitor.WithLinkViewForScan(server.LinkView))
-		scanner := janitor.New(root, store, searcher, staleDays, scanOpts...)
+		// Scheduled summaries have no reader. Use the local index directly,
+		// even when the space requires credentials for HTTP reads.
+		scanner := janitor.New(root, store, searcher, staleDays, janitorOpts(cfg)...)
 		opts := janitor.ScheduleOptions{
 			Interval:    iv,
 			Jitter:      60 * time.Second,
