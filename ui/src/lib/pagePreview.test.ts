@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { setBaseOverride, type PeekResponse } from "./api";
+import { getCurrentSpace, getPrimarySpace, setPrimarySpace, setBaseOverride, type PeekResponse } from "./api";
 import { invalidatePagePreview, loadPagePreview, stripMarkdown, toPagePreview, truncateSnippet } from "./pagePreview";
 
 function peek(overrides: Partial<PeekResponse> = {}): PeekResponse {
@@ -96,6 +96,41 @@ describe("loadPagePreview", () => {
     expect(await loadPagePreview("gone.md")).toBeNull();
     expect(await loadPagePreview("gone.md")).toBeNull();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([401, 403, 404])("checks the target space again after access changes (%i)", async (status) => {
+    const current = getCurrentSpace();
+    const primary = getPrimarySpace();
+    const response = (title: string) => new Response(JSON.stringify(peek({ title })), {
+      headers: { "Content-Type": "application/json" },
+    });
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(response("Local"))
+      .mockResolvedValueOnce(response("Remote"))
+      .mockResolvedValueOnce(new Response("", { status }))
+      .mockResolvedValueOnce(response("Primary"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      setPrimarySpace("Home");
+      expect((await loadPagePreview("A.md"))?.title).toBe("Local");
+      expect((await loadPagePreview("A.md", "R&D"))?.title).toBe("Remote");
+      expect(await loadPagePreview("A.md", "R&D")).toBeNull();
+      expect((await loadPagePreview("A.md", "Home"))?.title).toBe("Primary");
+      expect((await loadPagePreview("A.md"))?.title).toBe("Local");
+      expect(fetchMock.mock.calls[1][0]).toBe("/api/kiwi/R%26D/peek?path=A.md");
+      expect(fetchMock.mock.calls[3][0]).toBe("/api/kiwi/peek?path=A.md");
+      expect(getCurrentSpace()).toBe(current);
+    } finally {
+      setPrimarySpace(primary);
+    }
+  });
+
+  it("does not ask a single-space host for another space's page", async () => {
+    setBaseOverride("/custom");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(loadPagePreview("A.md", "Lab")).rejects.toThrow("unavailable");
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("retries after a transient failure", async () => {

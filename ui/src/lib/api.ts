@@ -69,6 +69,8 @@ export type BlameLine = {
 };
 
 export type BacklinkEntry = {
+  space?: string;
+  relation?: string;
   path: string;
   count: number;
 };
@@ -610,9 +612,15 @@ export const api = {
     return request(`${kiwiBase()}/backlinks?${qs}`);
   },
 
-  async peek(path: string): Promise<PeekResponse> {
+  async peek(path: string, space?: string): Promise<PeekResponse> {
     const qs = new URLSearchParams({ path });
-    return request(`${kiwiBase()}/peek?${qs}`);
+    if (!space) return request(`${kiwiBase()}/peek?${qs}`);
+    // Never reuse a host's single-space override or change the active space on hover.
+    if (_baseOverride || (typeof window !== "undefined" && (window as any).__kiwi_api_base__)) {
+      throw new Error("Cross-space previews unavailable");
+    }
+    const base = space === _primarySpace ? "/api/kiwi" : "/api/kiwi/" + encodeURIComponent(space);
+    return request(`${base}/peek?${qs}`, { cache: "no-store" });
   },
 
   async graph(): Promise<GraphResponse> {

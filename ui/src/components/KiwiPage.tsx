@@ -26,6 +26,7 @@ import { trackRecent } from "./KiwiFavorites";
 import { Badge } from "@kw/components/ui/badge";
 import { Button } from "@kw/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@kw/components/ui/tooltip";
+import { decodeHref } from "@kw/lib/paths";
 import { buildResolver } from "@kw/lib/wikiLinks";
 import {
   applyPageMeta,
@@ -240,6 +241,16 @@ export function KiwiPage({ path = "", content: contentProp, tree, onNavigate, on
     enterPageScope(scopePane, path, scope);
     return () => leavePageScope(scopePane, scope);
   }, [path, isHeadless, scopePane, scope]);
+
+  // The browser tries to follow the fragment before the Markdown has loaded.
+  useEffect(() => {
+    if (isHeadless || content === null || !window.location.hash) return;
+    const id = decodeHref(window.location.hash.slice(1));
+    const heading = document.getElementById(id);
+    if (heading && proseRef.current?.contains(heading) && heading.matches("h1,h2,h3,h4,h5,h6")) {
+      heading.scrollIntoView({ block: "start" });
+    }
+  }, [content, isHeadless]);
 
   // In headless mode, sync content from prop
   useEffect(() => {

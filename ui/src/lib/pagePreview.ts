@@ -50,7 +50,15 @@ export function toPagePreview(peek: PeekResponse): PagePreview {
 // "Page not found" without retrying on every hover.
 const cache = new Map<string, Promise<PagePreview | null>>();
 
-export function loadPagePreview(path: string): Promise<PagePreview | null> {
+export function loadPagePreview(path: string, space?: string): Promise<PagePreview | null> {
+  // Recheck access on every remote hover. A local cache hit for this path
+  // says nothing about the target space or the reader's current permissions.
+  if (space) {
+    return api.peek(path, space).then(toPagePreview, (err) => {
+      if (err instanceof ApiError && [401, 403, 404].includes(err.status)) return null;
+      throw err;
+    });
+  }
   const hit = cache.get(path);
   if (hit) return hit;
   const pending = api.peek(path).then(

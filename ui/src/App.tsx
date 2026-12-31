@@ -664,7 +664,9 @@ const handleSpaceSwitch = useCallback(() => {
         }
 
         const current = getCurrentSpace();
-        if (current && !names.includes(current)) {
+        // Only discard a stale preference. An explicit URL must never
+        // redirect a missing or inaccessible page into the primary space.
+        if (current && current !== entryLocation.space && !names.includes(current)) {
           // The remembered space was deleted or renamed. Without this every
           // request would 404 against a space that is not there.
           setCurrentSpace(null);

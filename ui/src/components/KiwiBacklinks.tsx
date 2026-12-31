@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { File } from "lucide-react";
-import { api, type BacklinkEntry } from "@kw/lib/api";
+import { buildSpaceLocation } from "@kw/lib/spaceUrl";
+import { api, getPrimarySpace, type BacklinkEntry } from "@kw/lib/api";
 import { titleize } from "@kw/lib/paths";
 
 type Props = {
@@ -38,16 +39,27 @@ export function KiwiBacklinks({ path, onNavigate, refreshKey }: Props) {
   return (
     <ul className="space-y-1">
       {links.map((l) => (
-        <li key={l.path}>
-          <button
-            type="button"
-            onClick={() => onNavigate(l.path)}
-            className="flex items-center gap-2 w-full min-w-0 text-left rounded-md px-2 py-1 -mx-2 transition-colors hover:bg-accent hover:text-accent-foreground text-sm"
-          >
-            <File className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-            <span className="truncate min-w-0">{titleize(l.path)}</span>
-            <span className="text-xs text-muted-foreground ml-auto truncate min-w-0 hidden sm:inline">{l.path}</span>
-          </button>
+        <li key={JSON.stringify([l.space, l.path, l.relation])}>
+          {l.space ? (
+            <a
+              href={buildSpaceLocation(l.space, l.path, getPrimarySpace())}
+              className="flex items-center gap-2 rounded-md px-2 py-1 -mx-2 hover:bg-accent text-sm"
+            >
+              <File className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              <span className="truncate">{titleize(l.path)}</span>
+              <span className="ml-auto truncate text-xs text-muted-foreground">{l.space}/{l.path}</span>
+            </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate(l.path)}
+              className="flex items-center gap-2 w-full min-w-0 text-left rounded-md px-2 py-1 -mx-2 transition-colors hover:bg-accent hover:text-accent-foreground text-sm"
+            >
+              <File className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+              <span className="truncate min-w-0">{titleize(l.path)}</span>
+              <span className="text-xs text-muted-foreground ml-auto truncate min-w-0 hidden sm:inline">{l.path}</span>
+            </button>
+          )}
         </li>
       ))}
     </ul>

@@ -149,7 +149,11 @@ describe("space-qualified wiki links", () => {
       children: [{ type: "text", value: "[[space:Home/Specs|Hardware]] [[New page]]" }],
     };
     remarkWikiLinks({ resolver: buildResolver(null) })(tree);
-    expect(tree.children[0]).toEqual({ type: "text", value: "Hardware" });
+    expect(tree.children[0]).toMatchObject({
+      type: "link",
+      url: "#kiwi-space:space%3AHome%2FSpecs",
+      children: [{ type: "text", value: "Hardware" }],
+    });
     expect(tree.children[2]).toMatchObject({ type: "link", url: "#kiwi-missing:New page" });
   });
 

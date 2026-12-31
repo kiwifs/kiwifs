@@ -43,7 +43,7 @@ import { kiwiSanitizeSchema } from "./kiwiSanitizeSchema";
 import { remarkMark, remarkInlineTags, remarkPageControls, rehypeCodeMeta, rehypeTaskListLabels } from "./remarkPlugins";
 import { remarkKiwiDirectives, remarkLiteralDirectives } from "./remarkDirectives";
 import { remarkKiwiQuiz } from "./remarkQuiz";
-import { remarkWikiLinks, type LinkResolver } from "./wikiLinks";
+import { remarkWikiLinks, spaceDestination, type LinkResolver } from "./wikiLinks";
 
 export interface RemarkOptions {
   /** Resolves `[[wiki links]]`; without one they stay plain text. */
@@ -123,6 +123,20 @@ export function kiwiMarkdownComponents({
   return {
     a: ({ href, children, node: _node, ...rest }) => {
       const h = href ?? "";
+      if (h.startsWith("#kiwi-space:")) {
+        const to = spaceDestination(decodeHref(h.slice("#kiwi-space:".length)));
+        if (!to) return <>{children}</>;
+        // A native link keeps copy, keyboard and modifier-click navigation identical.
+        const url = buildSpaceLocation(to.space, to.path, getPrimarySpace()) + to.anchor;
+        return (
+          <WikiLinkPreview key={url} path={to.path} space={to.space}>
+            <a href={url} className="wiki-link">
+              {children}
+              <span className="sr-only"> (space: {to.space})</span>
+            </a>
+          </WikiLinkPreview>
+        );
+      }
       if (h.startsWith("#kiwi:")) {
         const raw = decodeHref(h.slice("#kiwi:".length));
         const hashIdx = raw.indexOf("#");
