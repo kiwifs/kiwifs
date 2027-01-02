@@ -51,24 +51,24 @@ func (e *SlidesExporter) Export(ctx context.Context, opts ExportOpts) (*ExportRe
 		return nil, fmt.Errorf("write input: %w", err)
 	}
 
-	// Determine output format.
-	slideFormat := opts.SlideFormat
+	slideFormat := strings.ToLower(strings.TrimSpace(opts.SlideFormat))
 	if slideFormat == "" {
 		slideFormat = "html"
 	}
 
 	var ext, contentType string
-	switch strings.ToLower(slideFormat) {
+	switch slideFormat {
 	case "pdf":
 		ext = ".pdf"
 		contentType = "application/pdf"
 	case "pptx":
 		ext = ".pptx"
 		contentType = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-	default: // html
+	case "html":
 		ext = ".html"
 		contentType = "text/html; charset=utf-8"
-		slideFormat = "html"
+	default:
+		return nil, fmt.Errorf("unsupported slide_format %q: use html, pdf or pptx", opts.SlideFormat)
 	}
 
 	outputPath := filepath.Join(tmpDir, "output"+ext)
@@ -79,12 +79,15 @@ func (e *SlidesExporter) Export(ctx context.Context, opts ExportOpts) (*ExportRe
 		"-o", outputPath,
 	}
 
-	// Output format flag.
+	// PDF and PPTX are rendered by a browser with --allow-local-files, where
+	// raw HTML such as <iframe src="file:///..."> would print local files
+	// into the output. Only the HTML deck, which nothing renders here, may
+	// keep the page's HTML.
 	switch slideFormat {
 	case "pdf":
-		args = append(args, "--pdf")
+		args = append(args, "--pdf", "--no-html")
 	case "pptx":
-		args = append(args, "--pptx")
+		args = append(args, "--pptx", "--no-html")
 	default:
 		args = append(args, "--html")
 	}

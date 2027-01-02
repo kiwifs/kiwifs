@@ -195,9 +195,10 @@ func Build(name, root string, cfg *config.Config) (*Stack, error) {
 		} else {
 			webhookStore = ws
 			webhookDispatcher = webhooks.NewDispatcher(ws, webhooks.Config{
-				Enabled:    true,
-				MaxWorkers: cfg.Webhooks.MaxWorkers,
-				MaxRetries: cfg.Webhooks.MaxRetries,
+				Enabled:      true,
+				MaxWorkers:   cfg.Webhooks.MaxWorkers,
+				MaxRetries:   cfg.Webhooks.MaxRetries,
+				AllowPrivate: cfg.Webhooks.AllowPrivate,
 			})
 			pipe.OnWebhook = func(op, path, actor string) {
 				webhookDispatcher.Dispatch(context.Background(), webhooks.Event{

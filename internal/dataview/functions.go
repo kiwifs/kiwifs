@@ -18,6 +18,9 @@ type simpleFuncDef struct {
 	template string // e.g. "lower(%s)" — %s placeholders filled with arg SQL
 }
 
+// escapeLikeSQL is sourceEscaper in SQL, for arguments that can also be fields.
+const escapeLikeSQL = "REPLACE(REPLACE(REPLACE(%s, '!', '!!'), '%%', '!%%'), '_', '!_')"
+
 var simpleFuncs = map[string]simpleFuncDef{
 	"lower":      {arity: 1, template: "lower(%s)"},
 	"upper":      {arity: 1, template: "upper(%s)"},
@@ -32,8 +35,8 @@ var simpleFuncs = map[string]simpleFuncDef{
 	"striptime":  {arity: 1, template: "date(%s)"},
 	"days_since": {arity: 1, template: "(julianday('now') - julianday(%s))"},
 	"default":    {arity: 2, template: "COALESCE(%s, %s)"},
-	"startswith": {arity: 2, template: "(%s LIKE %s || '%%')"},
-	"endswith":   {arity: 2, template: "(%s LIKE '%%' || %s)"},
+	"startswith": {arity: 2, template: "(%s LIKE " + escapeLikeSQL + " || '%%' ESCAPE '!')"},
+	"endswith":   {arity: 2, template: "(%s LIKE '%%' || " + escapeLikeSQL + " ESCAPE '!')"},
 	"matches":    {arity: 2, template: "(%s LIKE %s)"},
 	"join":       {arity: 2, template: "GROUP_CONCAT(%s, %s)"},
 	"replace":    {arity: 3, template: "REPLACE(%s, %s, %s)"},

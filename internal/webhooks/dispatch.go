@@ -11,9 +11,13 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/kiwifs/kiwifs/internal/netguard"
 	standardwebhooks "github.com/standard-webhooks/standard-webhooks/libraries/go"
 )
 
@@ -49,6 +53,30 @@ type Config struct {
 	MaxWorkers  int             `toml:"max_workers"`
 	MaxRetries  int             `toml:"max_retries"`
 	RetryDelays []time.Duration `toml:"-"`
+	// AllowPrivate lets webhooks reach loopback, private and link-local
+	// addresses. Off by default: anyone who can register a webhook could
+	// otherwise make the server POST to its own network.
+	AllowPrivate bool `toml:"allow_private"`
+}
+
+// ValidateURL reports whether raw is a webhook target the dispatcher may
+// deliver to. Hostnames are checked again when each delivery connects.
+func ValidateURL(raw string, allowPrivate bool) error {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+		return fmt.Errorf("webhook url must be an absolute http or https URL")
+	}
+	if allowPrivate {
+		return nil
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
+		return fmt.Errorf("webhook url must not point at a private address (set [webhooks] allow_private to allow it)")
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && !netguard.IsPublicAddr(ip) {
+		return fmt.Errorf("webhook url must not point at a private address (set [webhooks] allow_private to allow it)")
+	}
+	return nil
 }
 
 func NewDispatcher(store *Store, cfg Config) *Dispatcher {
@@ -66,8 +94,11 @@ func NewDispatcher(store *Store, cfg Config) *Dispatcher {
 		maxRetries:  maxRetries,
 		queue:       make(chan dispatchJob, 256),
 		stopCh:      make(chan struct{}),
-		client:      &http.Client{Timeout: 30 * time.Second},
+		client:      netguard.NewClient(30 * time.Second),
 		retryDelays: cfg.RetryDelays,
+	}
+	if cfg.AllowPrivate {
+		d.client = &http.Client{Timeout: 30 * time.Second}
 	}
 	if len(d.retryDelays) == 0 {
 		d.retryDelays = []time.Duration{5 * time.Second, 30 * time.Second, 2 * time.Minute, 15 * time.Minute, time.Hour}
