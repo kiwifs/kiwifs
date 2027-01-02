@@ -8,6 +8,7 @@ import (
 	"github.com/kiwifs/kiwifs/internal/config"
 	"github.com/kiwifs/kiwifs/internal/markdown"
 	"github.com/kiwifs/kiwifs/internal/schema"
+	"github.com/kiwifs/kiwifs/internal/spaces"
 	"github.com/spf13/cobra"
 )
 
@@ -40,11 +41,12 @@ func runLint(cmd *cobra.Command, args []string) error {
 	asJSON, _ := cmd.Flags().GetBool("json")
 
 	// One process, one workspace: the process-wide default is safe here.
-	if cfg, err := config.Load(root); err == nil {
+	cfg, err := config.Load(root)
+	if err == nil {
 		markdown.SetDefaultFenceOptions(fenceOptions(cfg))
 	}
 
-	result, err := schema.Lint(root)
+	result, err := schema.LintWithSpaces(cmd.Context(), root, spaces.OfflineLinks(root, cfg))
 	if err != nil {
 		return fmt.Errorf("lint: %w", err)
 	}

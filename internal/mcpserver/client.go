@@ -23,10 +23,11 @@ import (
 )
 
 type RemoteBackend struct {
-	base      string
-	apiKey    string
-	apiPrefix string
-	client    *http.Client
+	targetSpace string
+	base        string
+	apiKey      string
+	apiPrefix   string
+	client      *http.Client
 }
 
 func NewRemoteBackend(baseURL, apiKey, space string) *RemoteBackend {
@@ -48,6 +49,9 @@ func (r *RemoteBackend) do(ctx context.Context, method, path string, body io.Rea
 		return nil, err
 	}
 	req.Header.Set("X-Actor", "mcp")
+	if r.targetSpace != "" {
+		req.Header.Set("X-Kiwi-Space", r.targetSpace)
+	}
 	if r.apiKey != "" {
 		req.Header.Set("Authorization", "Bearer "+r.apiKey)
 	}
@@ -77,6 +81,9 @@ func (r *RemoteBackend) readBody(resp *http.Response) ([]byte, error) {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseSize))
 	if err != nil {
 		return nil, err
+	}
+	if r.targetSpace != "" && (resp.Header.Get("X-Kiwi-Space") != r.targetSpace || resp.StatusCode == 400 || resp.StatusCode == 401 || resp.StatusCode == 403 || resp.StatusCode == 404) {
+		return nil, &httpError{StatusCode: 404, Message: "file not found"}
 	}
 	if resp.StatusCode >= 400 {
 		msg := string(data)
@@ -610,6 +617,11 @@ func (r *RemoteBackend) HealthCheckPage(ctx context.Context, path string) (json.
 }
 
 func (r *RemoteBackend) Backlinks(ctx context.Context, path string) ([]Backlink, error) {
+	if r.targetSpace != "" {
+		if _, err := r.Peek(ctx, path); err != nil {
+			return nil, err
+		}
+	}
 	var result struct {
 		Backlinks []Backlink `json:"backlinks"`
 	}

@@ -61,3 +61,22 @@ func LocalWikiTarget(raw string) string {
 	}
 	return raw
 }
+
+// MarkdownPath returns the root-relative filename for a qualified page.
+// Unlike local links, a qualified link never searches other directories.
+func (t WikiTarget) MarkdownPath() string {
+	if strings.HasSuffix(t.Page, ".md") {
+		return t.Page
+	}
+	return t.Page + ".md"
+}
+
+// IndexKey keeps the existing case-insensitive local index, but two
+// distinct spaces (or pages) may differ only by case. A separate namespace
+// also keeps a local Space:Lab/X from colliding with space:Lab/X.
+func IndexKey(raw string) string {
+	if _, _, qualified := splitSpaceTarget(raw); qualified {
+		return "\x01" + raw
+	}
+	return strings.ToLower(raw)
+}

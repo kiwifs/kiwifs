@@ -12,7 +12,7 @@ import (
 )
 
 type brokenLinkEntry struct {
-	Source  string `json:"source"`
+	Source string `json:"source"`
 	Target string `json:"target"`
 	Match  string `json:"match,omitempty"`
 }
@@ -27,7 +27,7 @@ type brokenLinkEntry struct {
 //	@Failure		500		{object}	map[string]string
 //	@Router			/api/kiwi/links/broken [get]
 func (h *Handlers) BrokenLinks(c echo.Context) error {
-	scanner := janitor.New(h.root, h.store, h.searcher, 90)
+	scanner := janitor.New(h.root, h.store, h.searcher, 90, janitor.WithLinkView(h.requestLinks(c)))
 	result, err := scanner.Scan(c.Request().Context())
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
@@ -45,7 +45,10 @@ func (h *Handlers) BrokenLinks(c echo.Context) error {
 		if strings.HasSuffix(target, "\\") {
 			continue
 		}
-		match := fuzzyMatch(c.Request().Context(), h.store, strings.TrimSpace(strings.SplitN(target, "#", 2)[0]))
+		var match string
+		if t, ok := links.ParseWikiTarget(target); ok && t.Space == "" {
+			match = fuzzyMatch(c.Request().Context(), h.store, t.Page)
+		}
 		broken = append(broken, brokenLinkEntry{
 			Source: issue.Path,
 			Target: target,
@@ -76,7 +79,7 @@ type orphanEntry struct {
 //	@Failure		500		{object}	map[string]string
 //	@Router			/api/kiwi/links/orphans [get]
 func (h *Handlers) Orphans(c echo.Context) error {
-	scanner := janitor.New(h.root, h.store, h.searcher, 90)
+	scanner := janitor.New(h.root, h.store, h.searcher, 90, janitor.WithLinkView(h.requestLinks(c)))
 	result, err := scanner.Scan(c.Request().Context())
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
@@ -126,7 +129,7 @@ func (h *Handlers) FixBrokenLinks(c echo.Context) error {
 	}
 
 	ctx := c.Request().Context()
-	scanner := janitor.New(h.root, h.store, h.searcher, 90)
+	scanner := janitor.New(h.root, h.store, h.searcher, 90, janitor.WithLinkView(h.requestLinks(c)))
 	result, err := scanner.Scan(ctx)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
@@ -151,13 +154,20 @@ func (h *Handlers) FixBrokenLinks(c echo.Context) error {
 		if strings.HasSuffix(target, "\\") {
 			continue
 		}
-		target, _, _ = strings.Cut(target, "#")
-		target = strings.TrimSpace(target)
+		t, ok := links.ParseWikiTarget(target)
+		if !ok || t.Space != "" {
+			continue
+		}
+		target = t.Page
 		match := fuzzyMatch(ctx, h.store, target)
 		if match == "" {
 			continue
 		}
 		newTarget := strings.TrimSuffix(match, ".md")
+		// A literal space:Home/ folder needs the root escape even on repair.
+		if parsed, ok := links.ParseWikiTarget(newTarget); !ok || parsed.Space != "" {
+			newTarget = "/" + newTarget
+		}
 		bySource[issue.Path] = append(bySource[issue.Path], pendingFix{
 			OldTarget: target,
 			NewTarget: newTarget,

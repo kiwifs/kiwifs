@@ -65,6 +65,9 @@ func (h *Handlers) Peek(c echo.Context) error {
 	if err != nil {
 		return err
 	}
+	if scope, ok := c.Get(keyPathScopeCtxKey).(func(string) bool); ok && !h.scopedRead(scope)(path) {
+		return echo.NewHTTPError(http.StatusNotFound, "file not found")
+	}
 	ctx := c.Request().Context()
 
 	raw, err := readFileOr404(ctx, h.store, path)
@@ -91,21 +94,12 @@ func (h *Handlers) Peek(c echo.Context) error {
 	snippet := extractFirstParagraphAPI(body, 300)
 
 	linksOut := links.Extract(body)
-	linksOut = links.Unique(linksOut)
+	linksOut = h.requestLinks(c).VisibleTargets(ctx, links.Unique(linksOut))
 	if linksOut == nil {
 		linksOut = []string{}
 	}
 
-	var linksIn []string
-	if h.linker != nil {
-		entries, _ := h.linker.Backlinks(ctx, path)
-		for _, e := range entries {
-			linksIn = append(linksIn, e.Path)
-		}
-	}
-	if linksIn == nil {
-		linksIn = []string{}
-	}
+	linksIn := h.requestLinks(c).Incoming(ctx, path)
 
 	var headings []string
 	if parsed != nil {
@@ -224,21 +218,12 @@ func (h *Handlers) GraphWalk(c echo.Context) error {
 	includeSiblings := c.QueryParam("include_siblings") != "false"
 
 	outLinks := links.Extract(body)
-	outLinks = links.Unique(outLinks)
+	outLinks = h.requestLinks(c).VisibleTargets(ctx, links.Unique(outLinks))
 	if outLinks == nil {
 		outLinks = []string{}
 	}
 
-	var inLinks []string
-	if h.linker != nil {
-		entries, _ := h.linker.Backlinks(ctx, path)
-		for _, e := range entries {
-			inLinks = append(inLinks, e.Path)
-		}
-	}
-	if inLinks == nil {
-		inLinks = []string{}
-	}
+	inLinks := h.requestLinks(c).Incoming(ctx, path)
 
 	var siblings []graphWalkNeighbor
 	if includeSiblings {
@@ -286,6 +271,7 @@ func (h *Handlers) GraphWalk(c echo.Context) error {
 	var hubScore float64
 	if h.linker != nil {
 		edges, _ := h.linker.AllEdges(ctx)
+		edges = h.requestLinks(c).VisibleEdges(ctx, edges)
 		if len(edges) > 0 {
 			nodeSet := make(map[string]struct{})
 			inCount := 0

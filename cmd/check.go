@@ -10,6 +10,7 @@ import (
 	"github.com/kiwifs/kiwifs/internal/janitor"
 	"github.com/kiwifs/kiwifs/internal/pipeline"
 	"github.com/kiwifs/kiwifs/internal/search"
+	"github.com/kiwifs/kiwifs/internal/spaces"
 	"github.com/kiwifs/kiwifs/internal/storage"
 	"github.com/spf13/cobra"
 )
@@ -81,7 +82,7 @@ func janitorOptsFromConfig(root string) []janitor.Option {
 	if err != nil {
 		return nil
 	}
-	return janitor.OptionsFromConfig(cfg.Janitor)
+	return append(janitor.OptionsFromConfig(cfg.Janitor), janitor.WithLinkView(spaces.OfflineLinks(root, cfg)))
 }
 
 type checkOutput struct {

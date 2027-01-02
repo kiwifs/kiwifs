@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -322,6 +323,54 @@ func TestReadScopedKeyMayCallReadOnlyPOSTs(t *testing.T) {
 	}
 	if code := call(http.MethodPut, "/api/kiwi/file?path=a.md", "# a\n"); code != http.StatusForbidden {
 		t.Errorf("PUT with a read key = %d, want 403", code)
+	}
+}
+
+func TestWriteScopedKeyCannotCallAdminEndpoints(t *testing.T) {
+	dir, pipe, cstore := buildTestPipeline(t)
+	cfg := &config.Config{}
+	cfg.Storage.Root = dir
+	cfg.Auth.Type = "perspace"
+	cfg.Auth.APIKeys = []config.APIKeyEntry{
+		{Key: "writer", Actor: "agent", Scope: "write"},
+		{Key: "root", Actor: "owner"},
+	}
+	s := NewServer(cfg, pipe, nil, cstore, nil, nil, nil)
+
+	call := func(key, method, target, body string) int {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.echo.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	registered := map[string]bool{}
+	for _, r := range s.echo.Routes() {
+		registered[r.Method+" "+r.Path] = true
+	}
+	for route := range adminOnlyRoutes {
+		method, path, _ := strings.Cut(route, " ")
+		if !strings.HasPrefix(path, "/api/kiwi/") {
+			continue
+		}
+		if !registered[route] {
+			t.Errorf("adminOnlyRoutes lists %s, which isn't a route", route)
+		}
+		target := strings.NewReplacer(":id", "x", ":type", "x").Replace(path)
+		if code := call("writer", method, target, `{"visibility":"public","url":"http://example.com","events":["write"]}`); code != http.StatusForbidden {
+			t.Errorf("%s %s with a write key = %d, want 403", method, target, code)
+		}
+	}
+	if s.cfg.Space.Visibility == "public" {
+		t.Fatal("a write key made the space public")
+	}
+	if code := call("writer", http.MethodPut, "/api/kiwi/file?path=a.md", "# a\n"); code != http.StatusOK {
+		t.Errorf("PUT file with a write key = %d, want 200", code)
+	}
+	if code := call("root", http.MethodPut, "/api/kiwi/space/visibility", `{"visibility":"unlisted"}`); code != http.StatusOK {
+		t.Errorf("PUT visibility with an admin key = %d, want 200", code)
 	}
 }
 
@@ -923,6 +972,31 @@ func TestHandler_Query(t *testing.T) {
 	}
 	if len(resp.Rows) != 2 {
 		t.Fatalf("want 2 rows, got %d: %v", len(resp.Rows), resp.Rows)
+	}
+}
+
+func TestHandler_Query_NoMatchesReturnsEmptyRows(t *testing.T) {
+	s, _ := buildSQLiteTestServer(t)
+	mustPutFile(t, s, "tasks.md", "---\nname: Tasks\n---\n- [ ] Write the docs\n")
+
+	for _, q := range []string{
+		`TABLE name FROM "nowhere/"`,
+		`LIST FROM "nowhere/"`,
+		`DISTINCT name FROM "nowhere/"`,
+		`TABLE name FROM "nowhere/" GROUP BY status`,
+		`TASK WHERE completed = true`,
+	} {
+		t.Run(q, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/kiwi/query?format=json&q="+url.QueryEscape(q), nil)
+			rec := httptest.NewRecorder()
+			s.echo.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /query: %d %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"rows":[]`) {
+				t.Errorf("expected rows:[], got %s", rec.Body.String())
+			}
+		})
 	}
 }
 

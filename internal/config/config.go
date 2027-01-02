@@ -255,6 +255,9 @@ type WebhooksConfig struct {
 	Enabled    bool `toml:"enabled"`
 	MaxWorkers int  `toml:"max_workers"`
 	MaxRetries int  `toml:"max_retries"`
+	// AllowPrivate lets webhooks target loopback and private-network
+	// addresses, e.g. a receiver on the same host.
+	AllowPrivate bool `toml:"allow_private"`
 }
 
 type SchemaConfig struct {

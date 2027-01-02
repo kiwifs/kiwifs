@@ -53,6 +53,8 @@ type Handlers struct {
 	root         string
 	publicURL    string
 	linkResolver *links.Resolver
+	spaceName    string
+	spaces       LinkSpaces
 
 	janitorSched     *janitor.Scheduler
 	janitorStaleDays int

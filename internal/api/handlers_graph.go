@@ -65,10 +65,7 @@ func (h *Handlers) Backlinks(c echo.Context) error {
 	if err != nil {
 		return err
 	}
-	if h.linker == nil {
-		return c.JSON(http.StatusOK, backlinksResponse{Path: path, Backlinks: []links.Entry{}})
-	}
-	entries, err := h.linker.Backlinks(c.Request().Context(), path)
+	entries, err := h.requestLinks(c).Backlinks(c.Request().Context(), path)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -99,7 +96,7 @@ type graphResponse struct {
 //	@Router			/api/kiwi/graph [get]
 func (h *Handlers) Graph(c echo.Context) error {
 	if cached := h.graphCache.Load(); cached != nil {
-		return c.JSON(http.StatusOK, cached)
+		return h.sendGraph(c, cached)
 	}
 	v, err, _ := h.graphGroup.Do("graph", func() (any, error) {
 		if cached := h.graphCache.Load(); cached != nil {
@@ -115,7 +112,15 @@ func (h *Handlers) Graph(c echo.Context) error {
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
-	return c.JSON(http.StatusOK, v)
+	return h.sendGraph(c, v.(*graphResponse))
+}
+
+// Only the raw graph is shared. Another space can disappear or change its
+// access policy without invalidating this space's cache.
+func (h *Handlers) sendGraph(c echo.Context, raw *graphResponse) error {
+	resp := *raw
+	resp.Edges = h.requestLinks(c).VisibleEdges(c.Request().Context(), raw.Edges)
+	return c.JSON(http.StatusOK, resp)
 }
 
 func (h *Handlers) computeGraph(ctx context.Context) (*graphResponse, error) {

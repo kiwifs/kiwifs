@@ -42,7 +42,12 @@ func (r *Resolver) MarkDirty() {
 // links. Returns content unchanged if publicURL is empty or the content
 // has no wiki links.
 func (r *Resolver) Resolve(ctx context.Context, content, publicURL string) string {
-	if publicURL == "" {
+	return r.ResolveFor(ctx, content, publicURL, nil, nil)
+}
+
+// ResolveFor applies reader-specific checks outside the shared path cache.
+func (r *Resolver) ResolveFor(ctx context.Context, content, publicURL string, allow func(string) bool, visible func(WikiTarget) bool) string {
+	if publicURL == "" || !strings.Contains(content, "[[") {
 		return content
 	}
 
@@ -67,9 +72,13 @@ func (r *Resolver) Resolve(ctx context.Context, content, publicURL string) strin
 		if target == "" {
 			return ""
 		}
-		return idx[strings.ToLower(target)]
+		path := idx[strings.ToLower(target)]
+		if allow != nil && !allow(path) {
+			return ""
+		}
+		return path
 	}
-	return ResolveWikiLinksToMarkdown(content, publicURL, resolver)
+	return resolveMarkdown(content, publicURL, resolver, visible)
 }
 
 func (r *Resolver) rebuild(ctx context.Context) {
