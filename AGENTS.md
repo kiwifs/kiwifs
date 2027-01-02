@@ -111,7 +111,7 @@ All PRs must pass the `test` CI check (go vet, go test, UI build) before merge.
   classes and tokens instead of hand-rolled CSS, and `kiwi.steps({count,
   onStep})` instead of your own step counter, so the app gets keyboard
   control, deep links and shared clocks. Reference: `docs/APPS.md`.
-- **DQL queries** go through the Pratt parser in `internal/dataview/parser.go` and evaluator in `internal/dataview/evaluator.go`.
+- **DQL queries** go through the parser in `internal/dataview/parser.go` (the Pratt expression parser is in `internal/dataview/expr.go`), are compiled to SQL in `internal/dataview/compiler.go`, and run by the executor in `internal/dataview/executor.go`.
 - **Workflows** are JSON state machines in `.kiwi/workflows/*.json`, managed by `internal/workflow/`.
 - **UI state** uses React context + localStorage. No global state library.
 - The frontend expects the API at the same origin (proxied in dev via Vite config).
