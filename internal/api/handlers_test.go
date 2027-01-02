@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -971,6 +972,31 @@ func TestHandler_Query(t *testing.T) {
 	}
 	if len(resp.Rows) != 2 {
 		t.Fatalf("want 2 rows, got %d: %v", len(resp.Rows), resp.Rows)
+	}
+}
+
+func TestHandler_Query_NoMatchesReturnsEmptyRows(t *testing.T) {
+	s, _ := buildSQLiteTestServer(t)
+	mustPutFile(t, s, "tasks.md", "---\nname: Tasks\n---\n- [ ] Write the docs\n")
+
+	for _, q := range []string{
+		`TABLE name FROM "nowhere/"`,
+		`LIST FROM "nowhere/"`,
+		`DISTINCT name FROM "nowhere/"`,
+		`TABLE name FROM "nowhere/" GROUP BY status`,
+		`TASK WHERE completed = true`,
+	} {
+		t.Run(q, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodGet, "/api/kiwi/query?format=json&q="+url.QueryEscape(q), nil)
+			rec := httptest.NewRecorder()
+			s.echo.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("GET /query: %d %s", rec.Code, rec.Body.String())
+			}
+			if !strings.Contains(rec.Body.String(), `"rows":[]`) {
+				t.Errorf("expected rows:[], got %s", rec.Body.String())
+			}
+		})
 	}
 }
 
