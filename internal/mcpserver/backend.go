@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"github.com/kiwifs/kiwifs/internal/links"
 	"strings"
 	"time"
 
@@ -78,11 +79,7 @@ type Version struct {
 	Message string `json:"message"`
 }
 
-type Backlink struct {
-	Path     string `json:"path"`
-	Count    int    `json:"count"`
-	Relation string `json:"relation,omitempty"`
-}
+type Backlink = links.Entry
 
 type BulkFile struct {
 	Path    string `json:"path"`

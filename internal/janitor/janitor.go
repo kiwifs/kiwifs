@@ -123,6 +123,7 @@ func (r ExecutionStalenessRule) Enabled() bool {
 }
 
 type Scanner struct {
+	view               links.View
 	root               string
 	store              storage.Storage
 	searcher           search.Searcher
@@ -132,6 +133,12 @@ type Scanner struct {
 }
 
 type Option func(*Scanner)
+
+// WithLinkView enables cross-space checks for a particular reader.
+// Without a registry, a scan only checks links within its own space.
+func WithLinkView(view links.View) Option {
+	return func(s *Scanner) { s.view = view }
+}
 
 func WithExecutionStaleness(rule ExecutionStalenessRule) Option {
 	return func(s *Scanner) {
@@ -327,13 +334,14 @@ func (s *Scanner) checkPage(ctx context.Context, p pageInfo, existing map[string
 
 	// Broken links
 	for _, target := range links.Unique(p.wikiLinks) {
-		// Only local pages can be checked and auto-repaired against this index.
-		page, _, _ := strings.Cut(links.LocalWikiTarget(target), "#")
-		page = strings.TrimSpace(page)
-		if page == "" {
-			continue
+		// A local scan cannot distinguish an inaccessible space from a missing
+		// one. Malformed targets are still broken regardless of permissions.
+		if s.view.Lookup == nil {
+			if ref, ok := links.ParseWikiTarget(target); ok && ref.Space != "" {
+				continue
+			}
 		}
-		if !existing[strings.ToLower(page)] {
+		if !s.view.HasTarget(ctx, target, func(page string) bool { return existing[page] }) {
 			issues = append(issues, Issue{
 				Kind:     IssueBrokenLink,
 				Path:     p.path,
@@ -410,7 +418,9 @@ func (s *Scanner) checkOrphans(ctx context.Context, pages []pageInfo) []Issue {
 		if p.path == "index.md" || p.path == "SCHEMA.md" || p.path == "log.md" {
 			continue
 		}
-		entries, err := linker.Backlinks(ctx, p.path)
+		view := s.view
+		view.Linker = linker
+		entries, err := view.Backlinks(ctx, p.path)
 		if err != nil {
 			continue
 		}

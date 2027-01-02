@@ -214,6 +214,9 @@ func (h *Handlers) ReadFile(c echo.Context) error {
 		return err
 	}
 
+	if scope, ok := c.Get(keyPathScopeCtxKey).(func(string) bool); ok && !h.scopedRead(scope)(path) {
+		return echo.NewHTTPError(http.StatusNotFound, "file not found")
+	}
 	if h.viewReg != nil && h.viewReg.IsStale(path) {
 		_, _ = h.viewReg.RegenerateIfStale(c.Request().Context(), path)
 	}
@@ -228,6 +231,7 @@ func (h *Handlers) ReadFile(c echo.Context) error {
 		c.Response().Header().Set("X-File-Type", "symlink")
 	}
 
+	resolve := c.QueryParam("resolve_links") == "true" && h.publicURL != "" && h.linkResolver != nil && c.QueryParam("metadata_only") != "true"
 	rawETag := pipeline.ETag(content)
 	etag := fmt.Sprintf(`"%s"`, rawETag)
 	c.Response().Header().Set("ETag", etag)
@@ -240,21 +244,26 @@ func (h *Handlers) ReadFile(c echo.Context) error {
 		c.Response().Header().Set("Last-Modified", modTime.Format(http.TimeFormat))
 	}
 
-	if match := c.Request().Header.Get("If-None-Match"); match != "" {
-		if match == "*" || match == etag || strings.Trim(match, `"`) == strings.Trim(etag, `"`) {
-			return c.NoContent(http.StatusNotModified)
+	// The raw file ETag cannot validate a reader-specific representation:
+	// ACLs and linked pages can change without a write to this page.
+	if resolve {
+		c.Response().Header().Set("Cache-Control", "private, no-store")
+	} else {
+		if match := c.Request().Header.Get("If-None-Match"); match != "" {
+			if match == "*" || match == etag || strings.Trim(match, `"`) == strings.Trim(etag, `"`) {
+				return c.NoContent(http.StatusNotModified)
+			}
 		}
-	}
-	if !modTime.IsZero() {
-		if ims := c.Request().Header.Get("If-Modified-Since"); ims != "" {
-			if t, perr := http.ParseTime(ims); perr == nil {
-				if !modTime.Truncate(time.Second).After(t) {
-					return c.NoContent(http.StatusNotModified)
+		if !modTime.IsZero() {
+			if ims := c.Request().Header.Get("If-Modified-Since"); ims != "" {
+				if t, perr := http.ParseTime(ims); perr == nil {
+					if !modTime.Truncate(time.Second).After(t) {
+						return c.NoContent(http.StatusNotModified)
+					}
 				}
 			}
 		}
 	}
-
 	if pl := config.Permalink(h.publicURL, path); pl != "" {
 		c.Response().Header().Set("X-Permalink", pl)
 	}
@@ -270,8 +279,8 @@ func (h *Handlers) ReadFile(c echo.Context) error {
 		return c.JSON(http.StatusOK, fm)
 	}
 
-	if c.QueryParam("resolve_links") == "true" && h.publicURL != "" && h.linkResolver != nil {
-		content = []byte(h.linkResolver.Resolve(c.Request().Context(), string(content), h.publicURL))
+	if resolve {
+		content = []byte(h.requestLinks(c).Resolve(c.Request().Context(), string(content)))
 		tracing.Record(c.Request().Context(), tracing.Event{Kind: tracing.KindLinkResolve, Path: path, Detail: "wiki-links resolved"})
 	}
 
@@ -450,7 +459,7 @@ func (h *Handlers) ResolveLinks(c echo.Context) error {
 	}
 	resolved := req.Content
 	if h.linkResolver != nil {
-		resolved = h.linkResolver.Resolve(c.Request().Context(), req.Content, h.publicURL)
+		resolved = h.requestLinks(c).Resolve(c.Request().Context(), req.Content)
 	}
 	return c.JSON(http.StatusOK, map[string]string{"content": resolved})
 }

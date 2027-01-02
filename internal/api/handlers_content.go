@@ -471,7 +471,9 @@ func (h *Handlers) Janitor(c echo.Context) error {
 	staleDays := parseIntParam(c, "staleDays", defaultStale)
 	fresh := c.QueryParam("fresh") == "1" || c.QueryParam("fresh") == "true"
 
-	if !fresh && h.janitorSched != nil && staleDays == defaultStale {
+	// Scheduled results cover local links only. With a registry, the
+	// reader's permissions determine which cross-space links resolve.
+	if !fresh && h.spaces == nil && h.janitorSched != nil && staleDays == defaultStale {
 		if cached := h.janitorSched.LastResult(); cached != nil {
 			if ls := h.janitorSched.LastScan(); !ls.IsZero() {
 				c.Response().Header().Set("X-Kiwi-Janitor-LastScan", ls.UTC().Format(time.RFC3339))
@@ -484,6 +486,7 @@ func (h *Handlers) Janitor(c echo.Context) error {
 	if h.cfg != nil {
 		opts = janitor.OptionsFromConfig(h.cfg.Janitor)
 	}
+	opts = append(opts, janitor.WithLinkView(h.requestLinks(c)))
 	scanner := janitor.New(h.root, h.store, h.searcher, staleDays, opts...)
 	result, err := scanner.Scan(c.Request().Context())
 	if err != nil {

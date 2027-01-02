@@ -469,6 +469,8 @@ func Build(name, root string, cfg *config.Config) (*Stack, error) {
 		if staleDays <= 0 {
 			staleDays = janitor.DefaultStaleDays
 		}
+		// Scheduled summaries have no reader. Use the local index directly,
+		// even when the space requires credentials for HTTP reads.
 		scanner := janitor.New(root, store, searcher, staleDays, janitorOpts(cfg)...)
 		opts := janitor.ScheduleOptions{
 			Interval:    iv,

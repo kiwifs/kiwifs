@@ -27,6 +27,7 @@ func (h *Handlers) GraphAnalytics(c echo.Context) error {
 
 	ctx := c.Request().Context()
 	edges, err := h.linker.AllEdges(ctx)
+	edges = h.requestLinks(c).VisibleEdges(ctx, edges)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -65,6 +66,7 @@ func (h *Handlers) GraphCentrality(c echo.Context) error {
 
 	ctx := c.Request().Context()
 	edges, err := h.linker.AllEdges(ctx)
+	edges = h.requestLinks(c).VisibleEdges(ctx, edges)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -108,6 +110,7 @@ func (h *Handlers) GraphCommunities(c echo.Context) error {
 
 	ctx := c.Request().Context()
 	edges, err := h.linker.AllEdges(ctx)
+	edges = h.requestLinks(c).VisibleEdges(ctx, edges)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
@@ -151,6 +154,7 @@ func (h *Handlers) GraphPath(c echo.Context) error {
 
 	ctx := c.Request().Context()
 	edges, err := h.linker.AllEdges(ctx)
+	edges = h.requestLinks(c).VisibleEdges(ctx, edges)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, err.Error())
 	}
