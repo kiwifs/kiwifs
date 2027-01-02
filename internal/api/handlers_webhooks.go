@@ -38,6 +38,10 @@ func (h *Handlers) CreateWebhook(c echo.Context) error {
 	if req.URL == "" || req.PathGlob == "" {
 		return echo.NewHTTPError(http.StatusBadRequest, "url and path_glob are required")
 	}
+	allowPrivate := h.cfg != nil && h.cfg.Webhooks.AllowPrivate
+	if err := webhooks.ValidateURL(req.URL, allowPrivate); err != nil {
+		return echo.NewHTTPError(http.StatusBadRequest, err.Error())
+	}
 
 	wh, err := h.webhookStore.Register(c.Request().Context(), req.URL, req.PathGlob, req.EventTypes...)
 	if err != nil {

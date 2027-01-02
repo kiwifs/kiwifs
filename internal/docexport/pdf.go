@@ -65,7 +65,7 @@ func (e *PDFExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResul
 	// file the engine can (\input{/etc/passwd}), so pages are plain markdown.
 	args := []string{
 		inputPath,
-		"--from=markdown-raw_tex-raw_attribute",
+		"--from=" + pdfInputFormat(engine),
 		"-o", outputPath,
 		"--pdf-engine=" + engine,
 		"--standalone",
@@ -125,7 +125,6 @@ func (e *PDFExporter) Export(ctx context.Context, opts ExportOpts) (*ExportResul
 	}, nil
 }
 
-
 // appendMetadataArgs adds -M key=value flags for Pandoc metadata.
 // File-level metadata takes precedence over ExportOpts metadata.
 // A date is always injected if neither source provides one.
@@ -148,6 +147,17 @@ func appendMetadataArgs(args []string, fromFile map[string]string, fromOpts map[
 	}
 
 	return args
+}
+
+// pdfInputFormat is the pandoc reader for engine. Pandoc hands TeX math to
+// a TeX engine verbatim, so $\input{/etc/passwd}$ reads files just like raw
+// TeX; TeX engines get no math. Typst math can't read files.
+func pdfInputFormat(engine string) string {
+	const plain = "markdown-raw_tex-raw_attribute"
+	if engine == "typst" {
+		return plain
+	}
+	return plain + "-tex_math_dollars-tex_math_single_backslash-tex_math_double_backslash-latex_macros"
 }
 
 // pdfEngines are the engines a request may pick. HTML-based engines

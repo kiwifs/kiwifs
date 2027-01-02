@@ -325,6 +325,54 @@ func TestReadScopedKeyMayCallReadOnlyPOSTs(t *testing.T) {
 	}
 }
 
+func TestWriteScopedKeyCannotCallAdminEndpoints(t *testing.T) {
+	dir, pipe, cstore := buildTestPipeline(t)
+	cfg := &config.Config{}
+	cfg.Storage.Root = dir
+	cfg.Auth.Type = "perspace"
+	cfg.Auth.APIKeys = []config.APIKeyEntry{
+		{Key: "writer", Actor: "agent", Scope: "write"},
+		{Key: "root", Actor: "owner"},
+	}
+	s := NewServer(cfg, pipe, nil, cstore, nil, nil, nil)
+
+	call := func(key, method, target, body string) int {
+		req := httptest.NewRequest(method, target, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		s.echo.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	registered := map[string]bool{}
+	for _, r := range s.echo.Routes() {
+		registered[r.Method+" "+r.Path] = true
+	}
+	for route := range adminOnlyRoutes {
+		method, path, _ := strings.Cut(route, " ")
+		if !strings.HasPrefix(path, "/api/kiwi/") {
+			continue
+		}
+		if !registered[route] {
+			t.Errorf("adminOnlyRoutes lists %s, which isn't a route", route)
+		}
+		target := strings.NewReplacer(":id", "x", ":type", "x").Replace(path)
+		if code := call("writer", method, target, `{"visibility":"public","url":"http://example.com","events":["write"]}`); code != http.StatusForbidden {
+			t.Errorf("%s %s with a write key = %d, want 403", method, target, code)
+		}
+	}
+	if s.cfg.Space.Visibility == "public" {
+		t.Fatal("a write key made the space public")
+	}
+	if code := call("writer", http.MethodPut, "/api/kiwi/file?path=a.md", "# a\n"); code != http.StatusOK {
+		t.Errorf("PUT file with a write key = %d, want 200", code)
+	}
+	if code := call("root", http.MethodPut, "/api/kiwi/space/visibility", `{"visibility":"unlisted"}`); code != http.StatusOK {
+		t.Errorf("PUT visibility with an admin key = %d, want 200", code)
+	}
+}
+
 // TestCORSAuthNoneRejectsRemoteOrigin guards the Fix 5 contract: with
 // auth=none, only loopback origins get a CORS allow header. Any random
 // remote origin must NOT get echoed back, so a webpage on the open

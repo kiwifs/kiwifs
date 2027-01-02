@@ -137,7 +137,7 @@ func TestDeliverAddsKiwiSignatureAndRecordsSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d := NewDispatcher(store, Config{MaxWorkers: 1, MaxRetries: 0})
+	d := NewDispatcher(store, Config{MaxWorkers: 1, MaxRetries: 0, AllowPrivate: true})
 	defer d.Close()
 	d.deliver(dispatchJob{webhook: *wh, event: event})
 
@@ -175,9 +175,10 @@ func TestDeliverRetriesFailedNon2xxAndRecordsAttempts(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := NewDispatcher(store, Config{
-		MaxWorkers:  1,
-		MaxRetries:  1,
-		RetryDelays: []time.Duration{time.Millisecond},
+		MaxWorkers:   1,
+		MaxRetries:   1,
+		RetryDelays:  []time.Duration{time.Millisecond},
+		AllowPrivate: true,
 	})
 	defer d.Close()
 
@@ -238,4 +239,51 @@ func expectedBodySignature(secret string, payload []byte) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write(payload)
 	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func TestValidateURL(t *testing.T) {
+	for _, raw := range []string{
+		"http://127.0.0.1:8080/hook", "http://localhost/x", "http://api.localhost/x",
+		"http://169.254.169.254/latest/meta-data/", "http://10.0.0.5/", "http://[::1]/",
+		"http://[::ffff:127.0.0.1]/", "file:///etc/passwd", "gopher://example.com/", "/relative", "http:///nohost",
+	} {
+		if err := ValidateURL(raw, false); err == nil {
+			t.Errorf("ValidateURL(%q) = nil, want an error", raw)
+		}
+	}
+	for _, raw := range []string{"https://example.com/hook", "http://93.184.216.34/hook"} {
+		if err := ValidateURL(raw, false); err != nil {
+			t.Errorf("ValidateURL(%q) = %v", raw, err)
+		}
+	}
+	if err := ValidateURL("http://127.0.0.1:8080/hook", true); err != nil {
+		t.Errorf("allow_private should accept loopback: %v", err)
+	}
+	if err := ValidateURL("file:///etc/passwd", true); err == nil {
+		t.Error("allow_private must still require http or https")
+	}
+}
+
+func TestDispatcherRefusesPrivateTargetsByDefault(t *testing.T) {
+	store, err := NewStore(testDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hits atomic.Int32
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer ts.Close()
+
+	wh, err := store.RegisterWithSecret(context.Background(), ts.URL, "**", "s", "write")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := NewDispatcher(store, Config{MaxWorkers: 1, MaxRetries: 0})
+	defer d.Close()
+	d.deliver(dispatchJob{webhook: *wh, event: Event{Type: "write", Path: "a.md"}})
+	if hits.Load() != 0 {
+		t.Fatal("dispatcher delivered to a loopback address without allow_private")
+	}
 }
