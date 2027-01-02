@@ -110,6 +110,10 @@ func (e *Executor) Execute(ctx context.Context, plan *QueryPlan) (*QueryResult, 
 	if elapsed := time.Since(start); elapsed > time.Second {
 		log.Printf("dataview: slow query (%s): %s", elapsed, sqlStr)
 	}
+	// Clients expect an array here, and a nil slice is encoded as null.
+	if result != nil && result.Rows == nil {
+		result.Rows = []map[string]any{}
+	}
 	return result, err
 }
 
