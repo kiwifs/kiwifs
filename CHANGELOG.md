@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.21.6](https://github.com/kiwifs/kiwifs/compare/v0.21.5...v0.21.6) (2027-01-02)
+
+
+### Bug Fixes
+
+* **auth:** require admin scope for visibility, webhooks, schemas and spaces ([e99a5de](https://github.com/kiwifs/kiwifs/commit/e99a5de9e190bb108a839157c1aa0dcbac01c309))
+* **docexport:** keep HTML and TeX out of PDF and PPTX exports ([e99a5de](https://github.com/kiwifs/kiwifs/commit/e99a5de9e190bb108a839157c1aa0dcbac01c309))
+* **dql:** match startswith and endswith text literally ([#686](https://github.com/kiwifs/kiwifs/issues/686)) ([a6537ed](https://github.com/kiwifs/kiwifs/commit/a6537eda6ecbb43428c3df7e056b804d29151c82))
+* **webhooks:** refuse private-network targets unless allow_private is set ([e99a5de](https://github.com/kiwifs/kiwifs/commit/e99a5de9e190bb108a839157c1aa0dcbac01c309))
+
 ## [0.21.5](https://github.com/kiwifs/kiwifs/compare/v0.21.4...v0.21.5) (2026-12-27)
 
 
