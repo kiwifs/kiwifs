@@ -1,3 +1,6 @@
+import { spaceDestination } from "@kw/lib/wikiLinks";
+import { buildSpaceLocation } from "@kw/lib/spaceUrl";
+import { getPrimarySpace } from "@kw/lib/api";
 import { syntaxTree } from "@codemirror/language";
 import { Facet, type Range } from "@codemirror/state";
 import { Decoration, EditorView } from "@codemirror/view";
@@ -47,14 +50,16 @@ export const wikiLinkDecorations: DecorationBuilder = (state, ranges) => {
       if ((fm && linkFrom < fm.to) || inCode(state, linkFrom + m[1].length)) continue;
       const target = m[2].trim();
       const page = wikiTargetPage(target);
-      const broken = resolve !== undefined && page !== "" && resolve(page) === null;
+      const qualified = target.startsWith("space:") && target.includes("/");
+      const to = qualified && !m[1] ? spaceDestination(target) : null;
+      const broken = qualified ? !to : resolve !== undefined && page !== "" && resolve(page) === null;
       const open = linkFrom + m[1].length;
       const labelFrom = m[3] !== undefined ? open + 2 + m[2].length + 1 : open + 2;
       const labelTo = linkTo - 2;
       out.push(
         Decoration.mark({
           class: broken ? "cm-lp-wikilink cm-lp-wikilink-broken" : "cm-lp-wikilink",
-          attributes: { "data-lp-wiki": page },
+          attributes: { "data-lp-wiki": qualified ? (to ? target : "") : page },
         }).range(labelFrom, labelTo),
       );
       if (!selectionTouches(state, linkFrom, linkTo)) {
@@ -75,6 +80,13 @@ const followOnClick = EditorView.domEventHandlers({
     if (!el || !page) return false;
     const pos = view.posAtDOM(el);
     if (selectionTouches(view.state, pos - 2, pos + (el.textContent?.length ?? 0) + 2)) return false;
+    const to = spaceDestination(page);
+    if (to) {
+      // Keep the editor and its unsaved changes in the original tab.
+      event.preventDefault();
+      window.open(buildSpaceLocation(to.space, to.path, getPrimarySpace()) + to.anchor, "_blank", "noopener");
+      return true;
+    }
     const { resolve, navigate } = view.state.facet(wikiLinkFacet);
     const path = resolve ? resolve(page) : page;
     if (!path || !navigate) return false;

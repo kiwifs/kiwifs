@@ -107,6 +107,34 @@ describe("useKiwiMarkdownComponents", () => {
 });
 
 describe("kiwiRemarkPlugins + kiwiRehypePlugins", () => {
+  it("renders copyable cross-space addresses without local lookup or create actions", async () => {
+    const previous = getPrimarySpace();
+    const resolver = vi.fn(() => "wrong.md");
+    const plugins = kiwiRemarkPlugins({ resolver });
+    function Links() {
+      const components = useKiwiMarkdownComponents({ path: "Index.md", navigate: vi.fn() });
+      return (
+        <ReactMarkdown remarkPlugins={plugins} rehypePlugins={rehype} components={components}>
+          {"[[space:R&D + QA/设计/100%20?#Test Run|spec]] [[space:Home/Specs.md]] [[space:Lab/../X]] ![[space:Lab/Y]]"}
+        </ReactMarkdown>
+      );
+    }
+    try {
+      setPrimarySpace("Home");
+      await act(async () => root.render(<Links />));
+      const links = Array.from(container.querySelectorAll("a"));
+      expect(links.map((a) => a.getAttribute("href"))).toEqual([
+        "/s/R%26D%20%2B%20QA/page/%E8%AE%BE%E8%AE%A1/100%2520%3F.md#test-run",
+        "/page/Specs.md",
+      ]);
+      expect(links[0].textContent).toContain("spec");
+      expect(container.querySelector(".wiki-link-missing, img")).toBeNull();
+      expect(resolver).not.toHaveBeenCalled();
+    } finally {
+      setPrimarySpace(previous);
+    }
+  });
+
   it("keeps wiki and relative links in the active space when opened outside the app", async () => {
     const previous = getCurrentSpace();
     const primary = getPrimarySpace();

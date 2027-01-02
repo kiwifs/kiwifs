@@ -6,7 +6,7 @@
 
 ## Table of Contents
 
-- **General:** [What is KiwiFS?](#what-is-kiwifs) · [vs Obsidian?](#how-is-this-different-from-obsidian) · [vs Notion/Confluence?](#how-is-this-different-from-outline--notion--confluence) · [Do I need Git?](#do-i-need-to-know-git) · [Production-ready?](#is-kiwifs-production-ready)
+- **General:** [What is KiwiFS?](#what-is-kiwifs) · [vs Obsidian?](#how-is-this-different-from-obsidian) · [vs Notion/Confluence?](#how-is-this-different-from-outline--notion--confluence) · [Cross-space links](#how-do-i-link-to-another-space) · [Do I need Git?](#do-i-need-to-know-git) · [Production-ready?](#is-kiwifs-production-ready)
 - **Installation:** [Requirements?](#what-are-the-system-requirements) · [How to install?](#how-do-i-install-it) · [What's in .kiwi/?](#whats-in-kiwi)
 - **Agents:** [How agents write?](#how-do-agents-write-to-kiwifs) · [Write refused (422)?](#why-was-my-write-refused-with-a-422) · [What is MCP?](#what-is-mcp-and-why-does-kiwifs-support-it) · [Without a server?](#can-agents-use-kiwifs-without-a-running-server) · [With Cursor/Claude Code?](#can-i-use-kiwifs-with-cursor--claude-code--windsurf) · [Auto-configure?](#how-does-kiwifs-connect-work) · [Provenance?](#how-does-provenance-tracking-work)
 - **Search:** [Backends?](#what-search-backends-are-available) · [Offline vector?](#can-i-run-vector-search-without-an-api-key) · [Rebuild index?](#how-do-i-rebuild-the-search-index)
@@ -35,6 +35,23 @@ Obsidian is a desktop app. KiwiFS is a server. Obsidian's core insight (files ar
 ### How is this different from Outline / Notion / Confluence?
 
 Those tools store your content in a proprietary database. You need their UI to read it, their API to query it, and their export tool to leave. KiwiFS stores everything as plain markdown files. `cat file.md` always works. `git clone` gets you everything. No lock-in.
+
+### How do I link to another space?
+
+Write `[[space:Lab/Hardware/Specs#Disk layout|storage details]]` to link to the
+**Disk layout** heading in `Hardware/Specs.md` in the **Lab** space. The heading,
+label and final `.md` are optional. Use the exact path from the root of that
+space, including capitalization. KiwiFS never searches other folders or falls
+back to a local file with the same name.
+
+Use **Copy link address** on the rendered link to share the destination,
+including its heading. Opening it from the live editor uses a new tab so you
+can keep editing. Sharing the URL grants no access. A missing page and one
+you cannot read both have no preview. Backlinks from other spaces show their
+source space when you can read the source page.
+
+If a target moves, update the link. Cross-space embeds are unsupported.
+To link to a literal local folder named `space:Lab`, use `[[/space:Lab/Specs]]`.
 
 ### Do I need to know Git?
 

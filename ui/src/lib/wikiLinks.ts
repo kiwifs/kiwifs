@@ -75,6 +75,16 @@ export function parseWikiTarget(raw: string) {
   return { space, page, heading };
 }
 
+/** Qualified links name one exact Markdown file, independent of the local tree. */
+export function spaceDestination(raw: string) {
+  const target = parseWikiTarget(raw);
+  if (!target?.space) return null;
+  const { space, page, heading } = target;
+  const path = page.endsWith(".md") ? page : page + ".md";
+  const slug = heading && new GithubSlugger().slug(heading);
+  return { space, path, anchor: slug ? "#" + encodeURIComponent(slug) : "" };
+}
+
 function flatten(tree: TreeEntry): string[] {
   const out: string[] = [];
   const walk = (n: TreeEntry) => {
@@ -230,11 +240,20 @@ export function remarkWikiLinks(opts: { resolver: LinkResolver; fromPath?: strin
         const isEmbed = m[1] === "!";
         const target = m[2].trim();
         const label = (m[3] || target).trim();
-        const resolved = opts.resolver(target, opts.fromPath);
+        const qualified = spaceSeparator(target) >= 0;
+        const resolved = qualified ? null : opts.resolver(target, opts.fromPath);
 
-        // Only a local miss can offer to create a page or load a raw file.
-        if (!resolved && spaceSeparator(target) >= 0) {
-          parts.push({ type: "text", value: label });
+        // Keep remote embeds and malformed references inert, even with a custom resolver.
+        if (qualified) {
+          if (!isEmbed && spaceDestination(target)) {
+            parts.push({
+              type: "link",
+              url: "#kiwi-space:" + encodeURIComponent(target),
+              children: [{ type: "text", value: label }],
+            });
+          } else {
+            parts.push({ type: "text", value: label });
+          }
         } else if (isEmbed) {
           const src = resolved ? `/raw/${resolved}` : `/raw/${target}`;
           const sizeMatch = label !== target ? label.match(/^(\d+)(?:x(\d+))?$/) : null;

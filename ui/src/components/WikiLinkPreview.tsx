@@ -21,12 +21,13 @@ export type PreviewState =
 type Props = {
   /** Resolved page path, e.g. `notes/foo.md`. */
   path: string;
+  space?: string;
   /** The link points at a page that does not exist yet; skip the fetch. */
   missing?: boolean;
   children: ReactElement;
 };
 
-export function WikiLinkPreview({ path, missing = false, children }: Props) {
+export function WikiLinkPreview({ path, space, missing = false, children }: Props) {
   const openInSplit = useOpenInSplit();
   const [open, setOpen] = useState(false);
   const [state, setState] = useState<PreviewState>(missing ? { status: "missing" } : { status: "loading" });
@@ -36,10 +37,13 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
       setState({ status: "missing" });
       return;
     }
-    if (!open) return;
+    if (!open) {
+      if (space) setState({ status: "loading" });
+      return;
+    }
     setState((s) => (s.status === "error" ? { status: "loading" } : s));
     let cancelled = false;
-    loadPagePreview(path).then(
+    loadPagePreview(path, space).then(
       (preview) => {
         if (!cancelled) setState(preview ? { status: "ready", preview } : { status: "missing" });
       },
@@ -50,7 +54,7 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
     return () => {
       cancelled = true;
     };
-  }, [open, path, missing]);
+  }, [open, path, missing, space]);
 
   const trigger = (
     <HoverCardTrigger
@@ -64,7 +68,7 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
 
   return (
     <HoverCard openDelay={300} closeDelay={100} open={open} onOpenChange={setOpen}>
-      {openInSplit && !missing && canOpenInSplit(path) ? (
+      {openInSplit && !space && !missing && canOpenInSplit(path) ? (
         <ContextMenu onOpenChange={(menuOpen) => menuOpen && setOpen(false)}>
           <ContextMenuTrigger asChild>{trigger}</ContextMenuTrigger>
           <WikiLinkMenu href={(children.props as { href?: string }).href} onOpenInSplit={() => openInSplit(path)} />
@@ -77,7 +81,7 @@ export function WikiLinkPreview({ path, missing = false, children }: Props) {
         className="w-80 max-w-[320px] border-0 bg-transparent p-0 shadow-none"
         onClick={(e) => e.stopPropagation()}
       >
-        <PreviewCard path={path} state={state} />
+        <PreviewCard path={space ? space + "/" + path : path} state={state} />
       </HoverCardContent>
     </HoverCard>
   );
