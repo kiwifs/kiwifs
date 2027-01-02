@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.21.7](https://github.com/kiwifs/kiwifs/compare/v0.21.6...v0.21.7) (2027-01-02)
+
+
+### Features
+
+* **links:** resolve cross-space wiki links with the reader's permissions ([#687](https://github.com/kiwifs/kiwifs/issues/687)) ([424753b](https://github.com/kiwifs/kiwifs/commit/424753b24a3a6a7063eb0445390020de2487e676))
+* **ui:** follow space-qualified wiki links and backlinks ([#689](https://github.com/kiwifs/kiwifs/issues/689)) ([887b8f5](https://github.com/kiwifs/kiwifs/commit/887b8f5e3f7fb804232710b5e00541f6d1237fb2))
+
+
+### Bug Fixes
+
+* **dql:** return an empty rows array when nothing matches ([#694](https://github.com/kiwifs/kiwifs/issues/694)) ([8e38a79](https://github.com/kiwifs/kiwifs/commit/8e38a79ae4df04bd6f4b822a2f31b593505659d8))
+
 ## [0.21.6](https://github.com/kiwifs/kiwifs/compare/v0.21.5...v0.21.6) (2027-01-02)
 
 
