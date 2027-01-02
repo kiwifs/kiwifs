@@ -964,6 +964,19 @@ var scopedKeyRoutes = map[string]scopedRouteCheck{
 	"GET /api/spaces/:name": scopedNoPaths,
 }
 
+// adminOnlyRoutes change who can read the server or where its data goes, so
+// keys with write scope are refused there. Keys limited to a space or prefix
+// never reach them: they aren't in scopedKeyRoutes.
+var adminOnlyRoutes = map[string]bool{
+	"PUT /api/kiwi/space/visibility": true,
+	"POST /api/kiwi/webhooks":        true,
+	"GET /api/kiwi/webhooks":         true,
+	"DELETE /api/kiwi/webhooks/:id":  true,
+	"PUT /api/kiwi/schemas/:type":    true,
+	"POST /api/spaces":               true,
+	"DELETE /api/spaces/:name":       true,
+}
+
 // scopedBodyPaths returns the paths a scopedByBody request targets.
 func scopedBodyPaths(route string, body []byte) ([]string, error) {
 	var paths []string
@@ -1067,9 +1080,9 @@ func perSpaceKeyHandler(keys []config.APIKeyEntry) echo.MiddlewareFunc {
 					return echo.NewHTTPError(http.StatusForbidden, "read-only token cannot perform "+method)
 				}
 			case "write":
-				// write tokens can GET + POST/PUT/DELETE files but not admin endpoints
-				// (admin endpoints: webhooks, share links, schemas, etc.)
-				// For simplicity, "write" allows all standard file operations.
+				if adminOnlyRoutes[method+" "+c.Path()] {
+					return echo.NewHTTPError(http.StatusForbidden, "this endpoint needs a key with admin scope")
+				}
 			}
 			// "admin" can do everything — no restriction.
 
